@@ -156,6 +156,7 @@ class MetricSuite(Suite):
     script = "bench.sh"
     part = None
     lower_better = ()
+    opt_in = False
 
     def env(self, job, kits):
         return {}
@@ -220,6 +221,7 @@ class XApps(AppSuite):
     role for the GL kit, e.g. a .deb; default the userspace kit); drm_driver; connector; edid; secs (60,
     job param app_secs overrides); env {extra env for the apps}."""
     part = "x-apps"
+    opt_in = True   # slow (minutes per app per round): only when a job names the suite
 
     def rig_check(self):
         r = self.conf["chroot"].rstrip("/")
@@ -228,11 +230,10 @@ class XApps(AppSuite):
     def rig_dirs(self):
         return list(self.conf.get("rig_dirs") or [self.conf["chroot"]])
 
-    def stage(self, job):
-        return super().stage(job) + []
-
     def env(self, job, kits):
         c = self.conf
+        if not self.names(job):
+            raise ValueError("x-apps: no apps (job param apps, or conf apps)")
         bad = [f"{k}={v}" for k, v in (c.get("env") or {}).items() if any(ch.isspace() for ch in f"{k}{v}")]
         if bad:
             raise ValueError(f"x-apps env values may not hold spaces: {bad}")

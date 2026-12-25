@@ -23,8 +23,8 @@ class Bench(Job):
         self.log(f"apps staged: {' '.join(n for _, n in files)}")
 
     def suites(self):
-        want = self.params.get("suites")
-        s = [x for x in inventory.suites_of(self.b, "metrics") if not want or x[0] in want]
+        want = self.params.get("suites") or []
+        s = [x for x in inventory.suites_of(self.b, "metrics") if x[0] in want or (not want and not x[1].opt_in)]
         if not s:
             raise JobFailed(f"{self.b['name']} has no metric suites")
         return s

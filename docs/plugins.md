@@ -82,7 +82,8 @@ Shapes: `cases` (gates: per-list `{kit: {test: status}}` plus reruns), `metrics`
 | `piglit-gl` | cases | desktop-GL piglit under Xorg/GLX (modesetting + glamor) in a chroot that holds piglit, Xorg and glvnd; the kit stays in the job tmpfs, bound into the chroot, and so do the chroot's keymap cache and the shader cache. conf `chroot`, `runner`, `folder`, `libs` (chroot paths), `source`, `drm_driver`, `connector`, `edid` (forces the connector on with no monitor; undone at the end), `include` (regexes), `env`, `pass_min` |
 | `sgx-bench` | metrics | the kit's own perf programs |
 | `glmark2` | metrics | glmark2 on the board; conf `bin`, `args` |
-| `app-fps` | metrics | scripts in `apps/` printing `fps <n>` |
+| `app-fps` | metrics | app scripts run on the board itself on the kit's libraries (`apps/<name>.sh`, each prints `fps <n>`). conf `apps` |
+| `x-apps` | metrics | app scripts on a desktop: Xorg (modesetting + glamor) on each kit in a chroot, one app at a time, rounds alternating base and candidate. Opt-in: queue with `suites: [name]` and `apps: [...]`. conf `chroot`, `source` (a source role holding the mesa `.deb`), `drm_driver`, `connector`, `edid`, `secs` (60; job param `app_secs`), `env`, `apps` |
 | `smoke` | plain | driver load/unload cycles |
 | `custom` | plain | a maintainer's script |
 
@@ -113,3 +114,25 @@ kits share the same conditions, so it matters most when results from different j
 already scrubbed. Built-ins: `dry-run` (writes `status.json` and `comment.md` into the job dir),
 `github-status` (commit status plus PR comment; needs the `github-token` secret), `none`. The job dir, the MCP
 tools and the dashboard always have the full results.
+
+
+## App scripts (`app-fps`, `x-apps`)
+
+A script is `apps/<name>.sh` in the site's `apps/` dir (next to its `inventory/`), else one that ships in
+`lab/box/apps/`. It runs on the board (x-apps: inside the chroot, `DISPLAY=:0`) with `KIT` (the kit under
+test), `JOB` (the job dir), `SECS` (the measuring window) and prints one `fps <n>` line; the metric is
+`x-<name>`. Shipped: `glmark2` (score), `stk-forward`, `stk-deferred` (SuperTuxKart 1.4, lighthouse, four
+karts, three AI laps; deferred needs `app_secs` of 480 or more because it compiles shaders for ~230 s),
+`firefox-webgl2` and `firefox-webgl32` (Firefox ESR kiosk on a full-window WebGL 2 page; the second sets
+`MESA_GL_VERSION_OVERRIDE=3.2` so Firefox gets a desktop core 3.2 context). FPS comes from `swapcap`
+(`support/swapcap.c`, built once in the chroot with `cc`, LD_PRELOADed): it counts swaps per second and the
+script takes the median after the warm-up lines. A script that gets fewer than 5 samples fails the round.
+
+## A/B bench of any two builds
+
+`ab_bench(base, cand, box|core, rounds, secs, suites, apps)` over MCP, or
+`sgx-lab ab BASE CAND [--box B] [--rounds 6] [--suites x-apps] [--apps stk-forward,firefox-webgl2]` over ssh.
+`base` and `cand` are a commit SHA, a CI run id, or (base only) a branch such as `dev`. Rounds alternate
+base and candidate (ABBA) in one boot; nothing is posted to GitHub. Read the result with `bench_report(job)`
+or `sgx-lab report JOB`: per metric the medians, the change, the noise, the min to max over the rounds and
+the verdict (a change counts beyond max(2%, 3 x noise); noise = 1.4826 x MAD).

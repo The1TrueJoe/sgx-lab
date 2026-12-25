@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>webgl2</title>
+<style>html,body{margin:0;height:100%;background:#000}canvas{width:100%;height:100%;display:block}</style></head>
+<body><canvas id="c"></canvas><script>
+const c = document.getElementById('c'), gl = c.getContext('webgl2');
+document.title = gl ? 'webgl2 ' + gl.getParameter(gl.RENDERER) : 'no webgl2';
+const vs = `#version 300 es
+in vec2 p; out vec2 uv; void main(){ uv = p*0.5+0.5; gl_Position = vec4(p,0,1); }`;
+const fs = `#version 300 es
+precision highp float; in vec2 uv; uniform float t; uniform sampler2D s; out vec4 o;
+void main(){ vec3 a = vec3(0); for (int i = 0; i < 8; i++) { float f = float(i);
+  vec2 q = uv + 0.05*vec2(sin(t+f), cos(t*1.3+f)); a += texture(s, q*2.0).rgb * (0.5+0.5*sin(f+t)); }
+  o = vec4(a/8.0, 1); }`;
+function sh(t, s){ const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; }
+const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr); gl.useProgram(pr);
+const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const N = 256, px = new Uint8Array(N*N*4);
+for (let i = 0; i < N*N; i++) { px[i*4] = (i*7)&255; px[i*4+1] = ((i>>8)*5)&255; px[i*4+2] = (i^(i>>8))&255; px[i*4+3] = 255; }
+const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+const tl = gl.getUniformLocation(pr, 't');
+function f(ms){ c.width = c.clientWidth; c.height = c.clientHeight; gl.viewport(0, 0, c.width, c.height);
+  gl.uniform1f(tl, ms/1000); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); requestAnimationFrame(f); }
+requestAnimationFrame(f);
+</script></body></html>

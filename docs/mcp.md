@@ -26,3 +26,5 @@ claude mcp add sgx-lab -- ssh -o BatchMode=yes <service-user>@<lab-host> /srv/sg
 
 Poll job status every few minutes, not in a tight loop: gates take hours. Every lease call is also a CLI
 subcommand (`sgx-lab lease acquire|renew|release|list`), for clients without the MCP ([boards.md](boards.md)).
+
+`ab_bench` queues an A/B bench of any two CI builds (SHA, run id, or a base branch) in one boot; `bench_report` reads a finished bench as a table with medians, change, spread and verdict. See docs/plugins.md.
