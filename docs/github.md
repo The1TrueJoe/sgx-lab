@@ -22,7 +22,8 @@ also be queued through the MCP (`queue_job`; `params.post_status: true` posts th
 
 ## Results
 
-- `pending` when queued (or "waiting for a maintainer's lab: approve"), then `success`, `failure` or `error`
+- `pending` when queued (or "waiting for a maintainer's lab: approve"), then `success`, `failure` or `error`;
+  a gate is `error` when any of its lists has no results (did not run, or no case passed on either kit)
   with a one-line description ("61933 cases: 0 pass→fail, 29 fail→pass").
 - One PR comment per finished job: the case table and stable regressions, or the perf table with change and
   noise per metric. The status's target URL points at that comment (the lab's own logs are on a private LAN).

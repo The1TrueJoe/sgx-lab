@@ -97,7 +97,8 @@ class Gate(Job):
         logp = os.path.join(self.dir, "board.log")
         log = open(logp).read() if os.path.exists(logp) else ""
         regress = sum(len(v["regressions"]) for v in lists.values())
-        not_run = sorted(m for m, v in lists.items() if v["cases"] == 0)
+        # no case passed on either kit (all skipped, missing or failing): the list tested nothing
+        not_run = sorted(m for m, v in lists.items() if v["cases"] == 0 or not (v["base_pass"] or v["cand_pass"]))
         self.result = {"rc": rc, "lists": lists, "builds": self.params.get("builds", {}),
                        "stop": "STOP: oops" in log, "wear": self.wear, "not_run": not_run,
                        "rs_end": next((l for l in reversed(log.splitlines()) if l.startswith("== end")), "")}

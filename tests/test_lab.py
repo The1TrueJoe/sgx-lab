@@ -296,8 +296,8 @@ class T(unittest.TestCase):
         ran = {"cases": 3, "base_pass": 3, "cand_pass": 3, "regressions": [], "fixes": [], "flaky": []}
         res = {"lists": {"dEQP-GLES2": ran, "piglit": dict(ran, cases=0, base_pass=0, cand_pass=0)},
                "not_run": ["piglit"], "verdict": "error"}
-        self.assertIn("| piglit | did not run |", report.gate_md(b, res))
-        self.assertEqual(report.description("gate", res, "done"), "did not run: piglit")
+        self.assertIn("| piglit | did not run | no case passed", report.gate_md(b, res))
+        self.assertEqual(report.description("gate", res, "done"), "no results: piglit")
 
     def test_bench_md_rounds_medians(self):
         b = inventory.box("ce5300-a")
