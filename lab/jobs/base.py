@@ -160,12 +160,13 @@ class Job:
     def prepare(self):
         self.wait_enrolled()
         self.phase("prepare-board")
-        for s in ("common.sh", "prep.sh", "start.sh"):
-            self.box.push(os.path.join(BOXSCRIPTS, s), f"/tmp/sgxlab-{s}")
-        p = self.box.run(f"sh /tmp/sgxlab-prep.sh {self.bdir} && mv /tmp/sgxlab-common.sh /tmp/sgxlab-start.sh "
-                         f"{self.bdir}/ && rm -f /tmp/sgxlab-prep.sh", timeout=60)
+        # prep.sh goes over stdin: nothing lands on the board before the tmpfs exists.
+        with open(os.path.join(BOXSCRIPTS, "prep.sh")) as f:
+            p = self.box.run(f"sh -s {self.bdir}", input=f.read(), timeout=60)
         if p.returncode != 0:
             raise JobFailed(f"board tmpfs: {p.stdout.strip()} {p.stderr.strip()}")
+        for s in ("common.sh", "start.sh"):
+            self.box.push(os.path.join(BOXSCRIPTS, s), f"{self.bdir}/{s}")
         self.log(f"board work dir {self.bdir}: {p.stdout.strip()}; flash budget {self.budget} B")
         self.oops0 = self.oopses()
         self.s0 = self.snapshot("before")

@@ -254,6 +254,42 @@ class T(unittest.TestCase):
         with self.assertRaises(ValueError):
             service.queue("gate", core="sgx545", params={"kind": "kernel", "kernel_artifact": "nope"})
 
+    def test_box_scripts_land_in_job_dir(self):
+        """Every path the board is told to run was pushed there, and only into the tmpfs job dir."""
+        import re
+        from lab.jobs.base import Job, BOXSCRIPTS
+
+        class Box:
+            def __init__(self):
+                self.files, self.cmds = set(), []
+
+            def push(self, local, remote):
+                self.files.add(remote)
+
+            def run(self, cmd, input=None, **k):
+                self.cmds.append(cmd)
+                return type("P", (), {"returncode": 0, "stdout": "fs=tmpfs", "stderr": ""})()
+
+            def out(self, cmd, **k):
+                return self.run(cmd).stdout
+
+        j = Job.__new__(Job)
+        j.box, j.bdir, j.budget, j.dir = Box(), "/tmp/sgxlab/9", 1, tempfile.mkdtemp()
+        j.wait_enrolled = j.phase = j.log = lambda *a, **k: None
+        j.oopses = lambda: 0
+        j.snapshot = lambda tag: {}
+        j.wait = lambda secs: 0
+        j.prepare()
+        j.run_detached("bench.sh", {"X": 1}, 60)
+        self.assertTrue(all(f.startswith(j.bdir + "/") for f in j.box.files), j.box.files)
+        for cmd in j.box.cmds:
+            for path in re.findall(r"sh (/\S+)", cmd):
+                self.assertIn(path, j.box.files, cmd)
+        with open(os.path.join(BOXSCRIPTS, "bench.sh")) as f:
+            for name in re.findall(r'\. "\$D/([\w.]+)"', f.read()):
+                if name != "env":
+                    self.assertIn(f"{j.bdir}/{name}", j.box.files)
+
 
 if __name__ == "__main__":
     unittest.main()

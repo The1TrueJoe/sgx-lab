@@ -89,16 +89,17 @@ class SSH(Transport):
         if rc:
             raise RuntimeError(f"{self.name}: push {remote} failed: {err!r}")
 
+    # BusyBox tar may lack -z: gzip runs separately.
     def push_tar(self, local_tgz, remote_dir, timeout=900):
         with open(local_tgz, "rb") as f:
-            rc, err = self._pipe(f"mkdir -p {shlex.quote(remote_dir)} && tar xzf - -C {shlex.quote(remote_dir)}",
+            rc, err = self._pipe(f"set -o pipefail; mkdir -p {shlex.quote(remote_dir)} && gzip -dc | tar xf - -C {shlex.quote(remote_dir)}",
                                  stdin=f, timeout=timeout)
         if rc:
             raise RuntimeError(f"{self.name}: unpack to {remote_dir} failed: {err!r}")
 
     def pull_tar(self, remote_dir, local_tgz, timeout=900):
         with open(local_tgz, "wb") as f:
-            rc, _ = self._pipe(f"cd {shlex.quote(remote_dir)} && tar czf - .", stdout=f, timeout=timeout)
+            rc, _ = self._pipe(f"set -o pipefail; cd {shlex.quote(remote_dir)} && tar cf - . | gzip", stdout=f, timeout=timeout)
         return rc == 0
 
 
