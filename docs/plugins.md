@@ -92,6 +92,21 @@ OMAP3630 board), so a board can name services to stop for the run, or run it `SC
 [inventory.md](inventory.md)). The PR comment says which, as a count; a board left held after a wedge keeps
 them stopped until someone runs `sh /tmp/sgxlab/<job>/quiet.sh off /tmp/sgxlab/<job>` or reboots it.
 
+On a four-thread CE5300 board the services take about a tenth of one CPU at idle. One pair of benches there,
+the same build on both sides, 6 rounds each:
+
+| Metric | Services stopped | Services running |
+|---|---|---|
+| micro-fill | 483.0 (±1.2%) | 470.1 (±1.5%) |
+| micro-tex | 485.3 (±2.0%) | 476.7 (±1.5%) |
+| micro-verts | 250.0 (±0.6%) | 247.2 (±1.0%) |
+| micro-fill-blend | 165.7 (±0.2%) | 164.3 (±0.4%) |
+| micro-rows | 72.05 (±0.3%) | 71.5 (±0.4%) |
+| bigscene-ms | 102.0 | 102.0 |
+
+Stopping them moved fill and texture rates up about 2% and lowered the noise on the rest. Within one job both
+kits share the same conditions, so it matters most when results from different jobs are compared.
+
 ### reporter: where results go
 
 `pending(job_row, desc)`, `post(job_row, status, result, board)`. Public text comes from `lab/report.py`,
