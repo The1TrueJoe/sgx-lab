@@ -215,6 +215,38 @@ class T(unittest.TestCase):
         self.assertIsNone(poller.label_approver(GH([bot]), "r", 1, "lab: approve"))
         self.assertIsNone(poller.label_approver(GH([human, bot]), "r", 1, "lab: approve"))
 
+    def test_poller_ignores_existing_statuses(self):
+        """A pending lab/* status posted by someone else (a CI workflow) never counts as queued: the poller
+        keys only on its own records of (PR, head, job type, core), and never reads statuses at all."""
+        from lab import poller
+        from lab.config import CFG
+        from lab.plugins.reporters import NoReporter
+        CFG["live_cores"] = ["sgx545"]
+        head = "c" * 40
+        pr = {"number": 77, "user": {"login": "The1TrueJoe"}, "labels": [{"name": "gate: sgx545"}],
+              "head": {"sha": head, "repo": {"full_name": CFG["repo"]}}, "base": {"ref": "dev"}}
+
+        class GH:
+            def get(self, path):
+                if "status" in path or "check" in path:
+                    raise AssertionError(f"the poller read {path}")
+                return [pr]
+
+            def remove_label(self, *a):
+                raise AssertionError("no label to remove for a trusted PR")
+        CFG["maintainers"] = ["The1TrueJoe"]
+        try:
+            poller.poll_once(GH(), NoReporter({}))
+            jobs = db.q("SELECT id FROM jobs WHERE pr=77 AND sha=?", head)
+            self.assertEqual(len(jobs), 1)
+            poller.poll_once(GH(), NoReporter({}))            # same head again: no second job
+            self.assertEqual(len(db.q("SELECT id FROM jobs WHERE pr=77 AND sha=?", head)), 1)
+            pr["head"]["sha"] = "d" * 40                     # a new push: a new job
+            poller.poll_once(GH(), NoReporter({}))
+            self.assertEqual(len(db.q("SELECT id FROM jobs WHERE pr=77")), 2)
+        finally:
+            CFG["live_cores"], CFG["maintainers"] = [], []
+
     def test_queue_needs_capable_board(self):
         from lab import service
         with self.assertRaises(ValueError):

@@ -42,7 +42,8 @@ A PR's artifacts run on the boards (never on the lab host). The lab queues a lab
   one head commit.
 
 Each job is keyed on (PR, head commit, job type, core): a label removed and added again, by a person or a
-bot, never runs the same head twice.
+bot, never runs the same head twice. The poller never reads commit statuses: a `pending` lab/* status that a CI workflow posts
+(so the requirement shows before the lab runs) never counts as queued; only the lab's own job records do.
 
 Do not register the lab host as a self-hosted runner for a public repository.
 
