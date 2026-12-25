@@ -19,7 +19,7 @@ jobs:
       - name: compile
         run: python -m compileall -q lab bin bridge tools tests
       - name: shell syntax
-        run: for f in lab/box/*.sh lab/box/*.in deploy/*.sh tools/*.sh; do sh -n "$f" || exit 1; done
+        run: for f in lab/box/*.sh lab/box/apps/*.sh lab/box/apps/support/*.sh lab/box/*.in deploy/*.sh tools/*.sh; do sh -n "$f" || exit 1; done
       - name: unit tests
         run: python -m unittest -v tests.test_lab
       - name: no site data

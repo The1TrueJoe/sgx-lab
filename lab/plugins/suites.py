@@ -88,6 +88,40 @@ class Deqp(CaseSuite):
         return res
 
 
+@register("suite", "deqp-direct")
+class DeqpDirect(CaseSuite):
+    """dEQP run as one process per restart, no deqp-runner (small single-core boards). conf: root (board dir with
+    deqp-<mod> and <list>.txt case lists, one case a line); mod (gles2); lists (names, default [gles2-main]);
+    source (source role of the kit; default the userspace kit); status (debugfs status file glob: the job stops
+    if the GPU firmware stops and logs resets); setup (a shell snippet run once before the runs, e.g. loading the
+    kernel module). Job params: lists, filter (grep -E on case names), rerun_max."""
+    script = "deqp-direct.sh"
+
+    def rig_check(self):
+        r, m = self.conf["root"].rstrip("/"), self.conf.get("mod", "gles2")
+        return super().rig_check() or [f"{r}/deqp-{m}"] + [f"{r}/{n}.txt" for n in self.conf.get("lists", ["gles2-main"])]
+
+    def rig_dirs(self):
+        return list(self.conf.get("rig_dirs") or [self.conf["root"]])
+
+    def lists(self, job):
+        return list(job.params.get("lists") or self.conf.get("lists", ["gles2-main"]))
+
+    def env(self, job, kits):
+        c, p = self.conf, job.params
+        for n in self.lists(job):
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", n):
+                raise ValueError(f"deqp-direct list {n!r}: letters, digits, . _ - only")
+        role = c.get("source", "userspace")
+        return {"KITS": " ".join(kits), "KITDIR": "kit-" if role == "userspace" else f"kit-{role}-",
+                "ROOT": c["root"].rstrip("/"), "MOD": c.get("mod", "gles2"),
+                "LISTS": " ".join(self.lists(job)), "FILTER": p.get("filter", "."),
+                "STATUS": c.get("status", ""), "SETUP": c.get("setup", ""), "RERUN_MAX": p.get("rerun_max", 500)}
+
+    def parse(self, out, kits, job=None):
+        return super().parse(out, kits, self.lists(job) if job else self.conf.get("lists", ["gles2-main"]))
+
+
 @register("suite", "piglit")
 class Piglit(CaseSuite):
     """piglit through piglit-runner. conf: root (dir with piglit-runner), folder (piglit tree with tests/

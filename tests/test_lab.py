@@ -528,6 +528,20 @@ class T(unittest.TestCase):
             with self.assertRaises(ValueError):
                 PiglitGL(conf).env(job, [])
 
+    def test_deqp_direct_env(self):
+        from lab.plugins.suites import DeqpDirect
+        c = {"root": "/data/rig/", "lists": ["a"], "setup": "insmod x.ko; sleep 3", "status": "/sys/kernel/debug/dri/*/status"}
+        job = type("J", (), {"params": {"lists": ["b", "c"], "filter": "GLES2.x"}})()
+        d = DeqpDirect(c)
+        e = d.env(job, ["base", "cand"])
+        self.assertEqual((e["ROOT"], e["LISTS"], e["KITDIR"], e["FILTER"], e["SETUP"]),
+                         ("/data/rig", "b c", "kit-", "GLES2.x", "insmod x.ko; sleep 3"))
+        self.assertEqual(DeqpDirect(dict(c, source="arm")).env(job, [])["KITDIR"], "kit-arm-")
+        self.assertEqual(d.rig_check(), ["/data/rig/deqp-gles2", "/data/rig/a.txt"])
+        job.params = {"lists": ["../x"]}
+        with self.assertRaises(ValueError):
+            d.env(job, [])
+
     def test_x_apps_and_ab_bench(self):
         from lab import mcp
         from lab.plugins.suites import XApps, app_script

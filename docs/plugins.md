@@ -78,6 +78,7 @@ Shapes: `cases` (gates: per-list `{kit: {test: status}}` plus reruns), `metrics`
 | Plugin | Shape | What |
 |---|---|---|
 | `deqp` | cases | mustpass lists through deqp-runner; conf `root`, `mods` |
+| `deqp-direct` | cases | dEQP as one process per restart, no deqp-runner, for single-core boards: a crash restarts it on the cases not yet run (a `CRASHED` line, status `Crash`); a watcher stops the job if the GPU firmware stops and logs GPU resets. conf `root` (board dir with `deqp-<mod>` and `<list>.txt`), `mod`, `lists`, `source`, `status` (debugfs glob), `setup` (shell snippet, e.g. loading the module). Job params `lists`, `filter`, `rerun_max` |
 | `piglit` | cases | piglit-runner on EGL surfaceless; conf `root`, `folder`, `libs`, `profile` |
 | `piglit-gl` | cases | desktop-GL piglit under Xorg/GLX (modesetting + glamor) in a chroot that holds piglit, Xorg and glvnd; the kit stays in the job tmpfs, bound into the chroot, and so do the chroot's keymap cache and the shader cache. conf `chroot`, `runner`, `folder`, `libs` (chroot paths), `source`, `drm_driver`, `connector`, `edid` (forces the connector on with no monitor; undone at the end), `include` (regexes), `env`, `pass_min`. Job params `env` ({NAME: value}, no spaces or shell characters) and `include` replace/merge over the conf's for one job: e.g. `{"env": {"SGX_DEBUG": "gs,hangabort", "MESA_GL_VERSION_OVERRIDE": "3.2", "MESA_GLSL_VERSION_OVERRIDE": "150"}, "include": ["^spec@glsl-1\\.50@", "^spec@arb_geometry_shader4@"]}` |
 | `sgx-bench` | metrics | the kit's own perf programs |
