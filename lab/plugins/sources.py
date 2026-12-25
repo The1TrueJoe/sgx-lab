@@ -9,12 +9,14 @@ Params a job may carry (any of):
   <role>_<side>_dir               a directory already on the lab host (under cache_dir)
 """
 import fnmatch
+import fcntl
 import hashlib
 import io
 import json
 import os
 import shutil
 import tarfile
+import threading
 import urllib.request
 import zipfile
 from . import Plugin, register
@@ -227,12 +229,18 @@ class GitHubActions(Source):
             if not a or a.get("expired"):
                 raise Missing(f"run {run['id']} has no (unexpired) artifact {art}")
             os.makedirs(cache_root(), exist_ok=True)
-            z = os.path.join(cache_root(), f".dl-{a['id']}.zip")
-            gh.download(a["archive_download_url"], z)     # streamed to disk
-            try:
-                d = cache_store(repo, run, art, z, wf)
-            finally:
-                os.unlink(z)
+            # jobs resolve in parallel (a PR's gate and bench at once): one download per artifact
+            with open(os.path.join(cache_root(), f".lock-{a['id']}"), "w") as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                d = cache_find(repo, art, run_id=run["id"])
+                if not d:
+                    z = os.path.join(cache_root(), f".dl-{a['id']}-{os.getpid()}-{threading.get_ident()}.zip")
+                    try:
+                        gh.download(a["archive_download_url"], z)     # streamed to disk
+                        d = cache_store(repo, run, art, z, wf)
+                    finally:
+                        if os.path.exists(z):
+                            os.unlink(z)
         return d, {"run": run["id"], "sha": run["head_sha"], "source": f"{repo} {wf}"}
 
     def _find_run(self, gh, repo, wf, side, rid, sha, p):
