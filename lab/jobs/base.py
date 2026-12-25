@@ -245,6 +245,9 @@ class Job:
                 self.kill_board()
                 raise Wedged("kernel oops/BUG in dmesg")
             w = self.dev_written(base_ds, parse_diskstats(ds)) if base_ds else None
+            if w is not None:
+                with open(os.path.join(self.dir, "wear-timeline.csv"), "a") as f:   # when the writes happened
+                    f.write(f"{int(time.time())},{w}\n")
             if w is not None and w + self.charged > self.budget:
                 self.kill_board()
                 raise FlashBudget(f"{w} B written to {self.dev} during the job (+{self.charged} B charged) "
