@@ -16,7 +16,7 @@ The inventory is site data and stays out of this repo. The lab reads one YAML fi
 | `transport` | no | default `{plugin: ssh}` |
 | `power` | no | default `{plugin: none}` |
 | `board` | no | default `{plugin: running}`; includes `flash_budget_bytes` |
-| `sources` | for gate/bench | `{userspace: {...}, kernel: {...}}` |
+| `sources` | for gate/bench | `{userspace: {...}, kernel: {...}}`, plus roles that suites name with `source:` |
 | `suites` | for jobs | `{<suite>: {options}}`; the key is the plugin name unless `plugin:` is given. A suite's `root`, `folder` and `libs` are bound `noatime` for each job; `rig_dirs: [...]` lists other dirs instead |
 | `storage` | no | `device` (whose writes are counted, e.g. `mmcblk0`), `never_write` (documentation for people) |
 | `idle_sample_secs` | no | seconds the lab samples the device's write rate before a job starts (default 60; 0 skips) |

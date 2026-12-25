@@ -59,12 +59,13 @@ Methods: `check_kernel(dir)`, `boot_test(job, dir) -> release`, `restore(job)`, 
 ### source: where builds come from
 
 `fetch(side, params) -> (dir, info)` with side `base` or `cand`; `info` has `run`, `sha`, `source`. A board
-has one source per role (`userspace`, `kernel`). Raise `NotReady` while CI is still building (the job retries)
+has one source per role (`userspace`, `kernel`, plus any role a suite names with `source:`; that suite's kit
+lands on the board as `kit-<role>-base` and `kit-<role>-cand`). Raise `NotReady` while CI is still building (the job retries)
 and `Missing` when it never will.
 
 | Plugin | What |
 |---|---|
-| `github-actions` | conf `repo`, `workflow`, `artifact`, `members` (what goes to the board), `branch` (base default `dev`). Finds the run for a commit, or the base branch's newest green run. Artifacts are cached by run id, so a run staged with `tools/stage-artifact.sh` works without a token on the lab host. |
+| `github-actions` | conf `repo`, `workflow`, `artifact`, `members` (what goes to the board), `branch` (base default `dev`), `deb` (a glob: take the kit from that .deb's `deb_root`, default `opt/sgx`; data only, no maintainer scripts). Finds the run for a commit, or the base branch's newest green run. Artifacts are cached by run id, so a run staged with `tools/stage-artifact.sh` works without a token on the lab host. |
 | `local` | directories already under `cache_dir` |
 | `release` | an asset of a public GitHub release, downloaded anonymously |
 
@@ -77,7 +78,8 @@ Shapes: `cases` (gates: per-list `{kit: {test: status}}` plus reruns), `metrics`
 | Plugin | Shape | What |
 |---|---|---|
 | `deqp` | cases | mustpass lists through deqp-runner; conf `root`, `mods` |
-| `piglit` | cases | piglit-runner; conf `root`, `profile`; not yet run on hardware |
+| `piglit` | cases | piglit-runner on EGL surfaceless; conf `root`, `folder`, `libs`, `profile` |
+| `piglit-gl` | cases | desktop-GL piglit under Xorg/GLX (modesetting + glamor) in a chroot that holds piglit, Xorg and glvnd; the kit stays in the job tmpfs, bound into the chroot, and so do the chroot's keymap cache and the shader cache. conf `chroot`, `runner`, `folder`, `libs` (chroot paths), `source`, `drm_driver`, `connector`, `edid` (forces the connector on with no monitor; undone at the end), `include` (regexes), `env`, `pass_min` |
 | `sgx-bench` | metrics | the kit's own perf programs |
 | `glmark2` | metrics | glmark2 on the board; conf `bin`, `args` |
 | `app-fps` | metrics | scripts in `apps/` printing `fps <n>` |

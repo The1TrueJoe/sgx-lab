@@ -303,6 +303,49 @@ class T(unittest.TestCase):
         self.assertEqual(outer_dirs(dirs), ["/r/es3/deqp", "/r/es3/piglit", "/r/lib"])
         self.assertEqual(outer_dirs(["/r/es3", "/r/es3/deqp", "/r/es30"]), ["/r/es3", "/r/es30"])
 
+    def test_pack_from_deb(self):
+        import io as _io
+        import tarfile as _tar
+        from lab.plugins import sources
+        art, out = tempfile.mkdtemp(), tempfile.mkdtemp()
+        data = _io.BytesIO()
+        with _tar.open(fileobj=data, mode="w:xz") as tf:
+            for name, body in (("./opt/sgx/lib/libEGL_sgx.so.0.0.0", b"egl"), ("./opt/sgx/lib/dri/libdril_dri.so", b"dri"),
+                               ("./etc/profile.d/mesa-sgx.sh", b"x"), ("./opt/sgx/share/drirc.d/a.conf", b"c")):
+                ti = _tar.TarInfo(name)
+                ti.size = len(body)
+                tf.addfile(ti, _io.BytesIO(body))
+            ln = _tar.TarInfo("./opt/sgx/lib/libEGL_sgx.so.0")
+            ln.type, ln.linkname = _tar.SYMTYPE, "libEGL_sgx.so.0.0.0"
+            tf.addfile(ln)
+        with open(os.path.join(art, "mesa-sgx_1.0_amd64.deb"), "wb") as f:
+            f.write(b"!<arch>\n")
+            for name, body in ((b"debian-binary", b"2.0\n"), (b"data.tar.xz", data.getvalue())):
+                f.write(name.ljust(16) + b"0".ljust(12) + b"0".ljust(6) + b"0".ljust(6) + b"100644".ljust(8)
+                        + str(len(body)).encode().ljust(10) + b"`\n" + body + (b"\n" if len(body) % 2 else b""))
+        tgz = os.path.join(out, "kit-gl-base.tgz")
+        head = sources.pack(art, ["lib"], tgz, "kit-gl-base", "mesa-sgx_*_amd64.deb")
+        self.assertEqual(head, "mesa-sgx_1.0_amd64")
+        with _tar.open(tgz) as tf:
+            names = sorted(tf.getnames())
+        self.assertIn("kit-gl-base/lib/libEGL_sgx.so.0", names)
+        self.assertIn("kit-gl-base/lib/dri/libdril_dri.so", names)
+        self.assertIn("kit-gl-base/HEAD", names)
+        self.assertFalse([n for n in names if "etc" in n or "share" in n], names)
+
+    def test_piglit_gl_env(self):
+        from lab.plugins.suites import PiglitGL
+        s = PiglitGL({"chroot": "/c/", "runner": "/r/piglit-runner", "folder": "/p", "source": "gl",
+                      "include": ["^spec@!opengl 3\\.0@", "^spec@glsl-1\\.30@"], "env": {"SGX_DEBUG": "hangabort"}})
+        j = type("J", (), {"params": {}})()
+        e = s.env(j, ["base", "cand"])
+        self.assertEqual((e["KITDIR"], e["ROOT"], e["EXTRA_ENV"]), ("kit-gl-", "/c", "SGX_DEBUG=hangabort"))
+        self.assertEqual(e["INCLUDE"].splitlines(), ["^spec@!opengl 3\\.0@", "^spec@glsl-1\\.30@"])
+        self.assertEqual(s.rig_dirs(), ["/c/"])
+        self.assertIn("/c/r/piglit-runner", s.rig_check())
+        with self.assertRaises(ValueError):
+            PiglitGL({"chroot": "/c", "runner": "r", "folder": "p", "env": {"A": "b c"}}).env(j, ["base"])
+
     def test_gate_list_that_did_not_run_is_an_error(self):
         b = inventory.box("ce5300-a")
         ran = {"cases": 3, "base_pass": 3, "cand_pass": 3, "regressions": [], "fixes": [], "flaky": []}

@@ -27,7 +27,8 @@ class Gate(Job):
 
     def resolve(self):
         sides = ("base", "cand") if self.gate_kind() == "userspace" else ("base",)
-        self.builds = builds.resolve_userspace(self, sides)
+        roles = [x.conf["source"] for _, x in self.suites() if x.conf.get("source")]
+        self.builds = builds.resolve_userspace(self, sides, roles)
 
     def run_suites(self, kits):
         rc = 0

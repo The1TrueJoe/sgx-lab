@@ -6,16 +6,23 @@ from .. import db, inventory
 from ..plugins import sources
 
 
-def resolve_userspace(job, sides=("base", "cand")):
-    src = inventory.source(job.b, "userspace")
-    members = src.conf.get("members", ["lib", "HEAD"])
+def kit_key(role, side):
+    """Board dir kit-<key>: the userspace kit is kit-base/kit-cand, a suite's own source kit-<role>-<side>."""
+    return side if role == "userspace" else f"{role}-{side}"
+
+
+def resolve_userspace(job, sides=("base", "cand"), roles=()):
     out = {}
-    for side in sides:
-        d, info = src.fetch(side, job.params)
-        tgz = os.path.join(job.dir, f"kit-{side}.tgz")
-        head = sources.pack(d, members, tgz, f"kit-{side}")
-        out[side] = dict(info, head=head or "?", tgz=tgz)
-        job.log(f"{side}: userspace {info['source']} run {info['run']} {str(info['sha'])[:8]} ({head})")
+    for role in ["userspace"] + [r for r in dict.fromkeys(roles) if r != "userspace"]:
+        src = inventory.source(job.b, role)
+        members = src.conf.get("members", ["lib", "HEAD"])
+        for side in sides:
+            key = kit_key(role, side)
+            d, info = src.fetch(side, job.params)
+            tgz = os.path.join(job.dir, f"kit-{key}.tgz")
+            head = sources.pack(d, members, tgz, f"kit-{key}", src.conf.get("deb"), src.conf.get("deb_root", "opt/sgx"))
+            out[key] = dict(info, head=head or "?", tgz=tgz)
+            job.log(f"{side}: {role} {info['source']} run {info['run']} {str(info['sha'])[:8]} ({head})")
     job.params["builds"] = {k: {x: v.get(x) for x in ("run", "sha", "head", "source")} for k, v in out.items()}
     db.conn().execute("UPDATE jobs SET params=? WHERE id=?", (json.dumps(job.params), job.id))
     return out

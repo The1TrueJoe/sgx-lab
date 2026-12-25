@@ -107,6 +107,45 @@ class Piglit(CaseSuite):
         return super().parse(out, kits, ["piglit"])
 
 
+@register("suite", "piglit-gl")
+class PiglitGL(CaseSuite):
+    """Desktop-GL piglit under Xorg/GLX (modesetting + glamor) in a chroot that holds piglit, Xorg and glvnd.
+    The kit stays in the job tmpfs, bound into the chroot. conf: chroot; runner, folder, libs (paths inside
+    the chroot); source (the board's source role for the GL kit, e.g. one taken from a .deb; default the
+    userspace kit); drm_driver; connector; edid (a board file: forces the connector on with no monitor);
+    include [regexes]; profile (gpu); env {extra test env}; jobs; timeout; pass_min."""
+    script = "piglit-gl.sh"
+
+    def rig_check(self):
+        r = self.conf["chroot"].rstrip("/")
+        return super().rig_check() or [f"{r}{self.conf['runner']}", f"{r}{self.conf['folder']}/tests",
+                                       f"{r}/usr/lib/xorg/Xorg"] + ([self.conf["edid"]] if self.conf.get("edid") else [])
+
+    def rig_dirs(self):
+        return list(self.conf.get("rig_dirs") or [self.conf["chroot"]])
+
+    def env(self, job, kits):
+        p, c = job.params, self.conf
+        bad = [f"{k}={v}" for k, v in (c.get("env") or {}).items() if any(ch.isspace() for ch in f"{k}{v}")]
+        if bad:
+            raise ValueError(f"piglit-gl env values may not hold spaces: {bad}")
+        role = c.get("source", "userspace")
+        return {"KITS": " ".join(kits), "KITDIR": "kit-" if role == "userspace" else f"kit-{role}-",
+                "ROOT": c["chroot"].rstrip("/"), "RUNNER": c["runner"], "PIGLIT_FOLDER": c["folder"],
+                "PIGLIT_LIBS": c.get("libs", ""), "PROFILE": p.get("profile", c.get("profile", "gpu")),
+                "INCLUDE": "\n".join(c.get("include", [])), "FILTER": p.get("filter", ""),
+                "JOBS": p.get("jobs", c.get("jobs", 3)), "TIMEOUT": p.get("timeout", c.get("timeout", 120)),
+                "RERUN_MAX": p.get("rerun_max", 200), "PASS_MIN": c.get("pass_min", 120),
+                "DRM_DRIVER": c.get("drm_driver", ""), "CONNECTOR": c.get("connector", "HDMI-A-1"),
+                "EDID": c.get("edid", ""), "EXTRA_ENV": " ".join(f"{k}={v}" for k, v in (c.get("env") or {}).items())}
+
+    def dirname(self, lst, kit):
+        return f"piglit-gl-{kit}"
+
+    def parse(self, out, kits, job=None):
+        return super().parse(out, kits, ["piglit-gl"])
+
+
 class MetricSuite(Suite):
     """Perf suites share bench.sh, so all metrics of one job come from the same interleaved rounds."""
     shape = "metrics"

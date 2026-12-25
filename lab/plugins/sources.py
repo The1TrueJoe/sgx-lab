@@ -8,7 +8,9 @@ Params a job may carry (any of):
   cand_run / base_run             shorthand for runs.userspace
   <role>_<side>_dir               a directory already on the lab host (under cache_dir)
 """
+import fnmatch
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -38,9 +40,9 @@ def safe_extract_zip(zf, dest):
     zf.extractall(dest)
 
 
-def safe_extract_tar(tf, dest, members=None):
+def safe_extract_tar(tf, dest, members=None, entries=None):
     sel = []
-    for m in tf.getmembers():
+    for m in tf.getmembers() if entries is None else entries:
         name = m.name[2:] if m.name.startswith("./") else m.name
         if members and not any(name == x or name.startswith(x + "/") for x in members):
             continue
@@ -55,14 +57,54 @@ def safe_extract_tar(tf, dest, members=None):
     tf.extractall(dest, members=sel, filter="tar")
 
 
-def pack(artdir, members, out_tgz, root):
-    """Selected members of an artifact (a dir, or a dir holding one tarball) -> out_tgz under root/."""
+def deb_data(path):
+    """The data.tar.* member of a .deb (an ar archive), as an open tarfile."""
+    with open(path, "rb") as f:
+        if f.read(8) != b"!<arch>\n":
+            raise Missing(f"{path}: not a .deb")
+        while True:
+            h = f.read(60)
+            if len(h) < 60:
+                raise Missing(f"{path}: no data.tar member")
+            name, size = h[:16].decode().strip().rstrip("/"), int(h[48:58])
+            if name.startswith("data.tar"):
+                return tarfile.open(fileobj=io.BytesIO(f.read(size)))
+            f.seek(size + (size & 1), 1)
+
+
+def extract_deb(path, dst, prefix, members=None):
+    """Entries under prefix/ of a .deb's data -> dst, prefix stripped. Data only: no maintainer scripts."""
+    pre = prefix.strip("/") + "/"
+    with deb_data(path) as tf:
+        keep = []
+        for m in tf.getmembers():
+            name = m.name[2:] if m.name.startswith("./") else m.name
+            if not name.startswith(pre) or name == pre:
+                continue
+            m.name = name[len(pre):]
+            if m.islnk():
+                continue
+            keep.append(m)
+        safe_extract_tar(tf, dst, members, keep)
+
+
+def pack(artdir, members, out_tgz, root, deb=None, deb_root="opt/sgx"):
+    """Selected members of an artifact (a dir, a dir holding one tarball, or with deb=<glob> the tree under
+    deb_root in the matching .deb) -> out_tgz under root/."""
     inner = [f for f in os.listdir(artdir) if f.endswith((".tar", ".tar.gz", ".tgz", ".tar.xz"))]
     work = out_tgz + ".d"
     shutil.rmtree(work, ignore_errors=True)
     dst = os.path.join(work, root)
     os.makedirs(dst)
-    if inner:
+    if deb:
+        debs = sorted(f for f in os.listdir(artdir) if fnmatch.fnmatch(f, deb))
+        if not debs:
+            shutil.rmtree(work)
+            raise Missing(f"{artdir}: no .deb matching {deb}")
+        extract_deb(os.path.join(artdir, debs[-1]), dst, deb_root, members)
+        with open(os.path.join(dst, "HEAD"), "w") as f:
+            f.write(debs[-1][:-4] + "\n")
+    elif inner:
         with tarfile.open(os.path.join(artdir, inner[0])) as tf:
             safe_extract_tar(tf, dst, members)
     else:
