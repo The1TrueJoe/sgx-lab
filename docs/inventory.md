@@ -19,6 +19,7 @@ The inventory is site data and stays out of this repo. The lab reads one YAML fi
 | `sources` | for gate/bench | `{userspace: {...}, kernel: {...}}` |
 | `suites` | for jobs | `{<suite>: {options}}`; the key is the plugin name unless `plugin:` is given |
 | `storage` | no | `device` (whose writes are counted, e.g. `mmcblk0`), `never_write` (documentation for people) |
+| `idle_sample_secs` | no | seconds the lab samples the device's write rate before a job starts (default 60; 0 skips) |
 | `policy` | no | `auto_power_cycle`, `unattended_reboot`, `unattended_ramboot` (all default false), `max_job_hours`, `power_off_secs` |
 | `legacy_lock` | no | the board's lock name in an existing mkdir-lock scheme ([operations.md](operations.md)) |
 | `hazards` | no | free text shown in `box_status` |

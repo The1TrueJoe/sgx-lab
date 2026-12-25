@@ -42,10 +42,15 @@ and after on the same boot, and stores `bytes_written:<partition>` per job. The 
 `/proc/diskstats` on every poll, so a runaway writer is stopped mid-job, not after. `wear_report` (MCP) and the
 dashboard show budget, life fields, written and charged bytes per job.
 
+The counter covers the whole device, and boards run their own services, which write too. So before a job
+starts the lab samples the device's idle write rate (`idle_sample_secs`, default 60) and records
+`net_est:<device>`, the bytes written minus that rate times the job's length. The flash budget still applies
+to the raw count, so the estimate can only make the lab more cautious, never less.
+
 ### Numbers
 
 Measured on real jobs:
 
 | Job | Board | Device | Bytes written | Budget | Notes |
 |---|---|---|---|---|---|
-| (pending first lab jobs) | | | | | |
+| userspace gate, dEQP GLES2 + GLES3 on two kits, 2 h 56 m | CE5300 board | eMMC | 11,149,312 raw; ~0 net | 64 MiB | the board's services wrote 3.9 MB/h idle (324 KB in 5 min), about 11.4 MB over the job: the job's own writes are within that noise |

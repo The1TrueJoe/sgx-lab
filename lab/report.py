@@ -60,6 +60,9 @@ def gate_md(b, res):
              "| List | Cases | Pass base → cand | Pass→fail | Fail→pass | Flaky |", "|---|---|---|---|---|---|"]
     lists = res.get("lists", {})
     for m, v in lists.items():
+        if not v["cases"]:
+            lines.append(f"| {m} | did not run | | | | |")
+            continue
         lines.append(f"| {m} | {v['cases']} | {v['base_pass']} → {v['cand_pass']} | "
                      f"{len(v['regressions'])} | {len(v['fixes'])} | {len(v['flaky'])} |")
     for m, v in lists.items():
@@ -100,7 +103,8 @@ def description(job_type, res, status):
     if job_type == "gate":
         lists = res.get("lists", {}).values()
         if res.get("verdict") == "error":
-            return "gate run error"
+            nr = res.get("not_run") or []
+            return f"did not run: {', '.join(nr)}"[:140] if nr else "gate run error"
         r, f = sum(len(v["regressions"]) for v in lists), sum(len(v["fixes"]) for v in lists)
         return f"{sum(v['cases'] for v in lists)} cases: {r} pass→fail, {f} fail→pass"
     if job_type == "bench":

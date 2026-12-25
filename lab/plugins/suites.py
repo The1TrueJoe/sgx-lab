@@ -81,17 +81,20 @@ class Deqp(CaseSuite):
 
 @register("suite", "piglit")
 class Piglit(CaseSuite):
-    """piglit through piglit-runner. conf: root (piglit dir with piglit-runner), profile (gpu)."""
+    """piglit through piglit-runner. conf: root (dir with piglit-runner), folder (piglit tree with tests/
+    and bin/; default root), libs (extra library dir, e.g. waffle), profile (gpu)."""
     script = "piglit.sh"
 
     def rig_check(self):
-        return super().rig_check() or [f"{self.conf['root']}/piglit-runner"]
+        f = self.conf.get("folder", self.conf["root"])
+        return super().rig_check() or [f"{self.conf['root']}/piglit-runner", f"{f}/tests", f"{f}/bin"]
 
     def env(self, job, kits):
         p = job.params
         return {"KITS": " ".join(kits), "PROFILE": p.get("profile", self.conf.get("profile", "gpu")),
                 "FILTER": p.get("filter", "."), "JOBS": p.get("jobs", self.conf.get("jobs", 3)),
-                "PIGLIT": self.conf["root"], "TIMEOUT": p.get("timeout", 60), "RERUN_MAX": p.get("rerun_max", 200)}
+                "PIGLIT": self.conf["root"], "PIGLIT_FOLDER": self.conf.get("folder", self.conf["root"]),
+                "PIGLIT_LIBS": self.conf.get("libs", ""), "TIMEOUT": p.get("timeout", 60), "RERUN_MAX": p.get("rerun_max", 200)}
 
     def dirname(self, lst, kit):
         return f"piglit-{kit}"

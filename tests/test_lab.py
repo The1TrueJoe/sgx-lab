@@ -277,6 +277,7 @@ class T(unittest.TestCase):
         j.box, j.bdir, j.budget, j.dir = Box(), "/tmp/sgxlab/9", 1, tempfile.mkdtemp()
         j.wait_enrolled = j.phase = j.log = lambda *a, **k: None
         j.oopses = lambda: 0
+        j.idle_rate = lambda: None
         j.snapshot = lambda tag: {}
         j.wait = lambda secs: 0
         j.prepare()
@@ -289,6 +290,14 @@ class T(unittest.TestCase):
             for name in re.findall(r'\. "\$D/([\w.]+)"', f.read()):
                 if name != "env":
                     self.assertIn(f"{j.bdir}/{name}", j.box.files)
+
+    def test_gate_list_that_did_not_run_is_an_error(self):
+        b = inventory.box("ce5300-a")
+        ran = {"cases": 3, "base_pass": 3, "cand_pass": 3, "regressions": [], "fixes": [], "flaky": []}
+        res = {"lists": {"dEQP-GLES2": ran, "piglit": dict(ran, cases=0, base_pass=0, cand_pass=0)},
+               "not_run": ["piglit"], "verdict": "error"}
+        self.assertIn("| piglit | did not run |", report.gate_md(b, res))
+        self.assertEqual(report.description("gate", res, "done"), "did not run: piglit")
 
 
 if __name__ == "__main__":
