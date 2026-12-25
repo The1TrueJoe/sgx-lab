@@ -132,6 +132,7 @@ class T(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mcp.power_cycle(B, "test")
             self.assertEqual(leases.renew(lid, 45)["expires_in_min"], 45)
+            self.assertEqual((leases.show(lid)["box"], leases.show(lid)["holder"]), (B, "sess-a"))
             self.assertEqual(mcp.my_leases("sess-a")["leases"][0]["lease"], lid)
             self.assertFalse(leases.release_lease(lid, attention="oops in dmesg")["released"])
             self.assertEqual(leases.health(B)[0], "needs_attention")

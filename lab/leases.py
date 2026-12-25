@@ -185,6 +185,13 @@ def mine(holder=None):
     return {"leases": out, "waiting": db.q(wq, *([holder] if holder else []))}
 
 
+def show(lease_id):
+    now = time.time()
+    with db.tx() as c:
+        cur = _mine(c, lease_id)
+    return dict(_desc(cur, now), box=cur["box"], lease=cur["lease_id"])
+
+
 def line(boxname):
     with db.tx() as c:
         return [x["holder"] for x in _line(c, boxname, time.time())]

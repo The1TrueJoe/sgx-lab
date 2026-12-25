@@ -25,7 +25,8 @@ SGXLAB_SSH=sgxlab@<lab-host> deploy/push.sh
 ```
 
 Copies the tracked files, swaps `app.new` into place, restarts the service. A job running at the restart ends
-as `error` and its board is held; deploy between jobs (`lab_health` lists active ones).
+as `error` and its board is held; deploy between jobs (`lab_health` lists active ones). `NO_RESTART=1` copies the files without the restart, for a change only the CLI or the MCP uses (each call
+runs the new code); the service keeps what it loaded.
 
 ## Enroll a board
 

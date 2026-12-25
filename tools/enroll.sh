@@ -8,8 +8,9 @@ LAB=${SGXLAB_SSH:?set SGXLAB_SSH}
 APP=${SGXLAB_APP:-/srv/sgx-lab/app}
 case $B$L in *[!A-Za-z0-9_.-]*) echo "bad board or lease name"; exit 2 ;; esac
 if [ "${FORCE:-}" != 1 ]; then
-	ssh -o BatchMode=yes "$LAB" "$APP/bin/sgx-lab lease list" | grep -A3 "\"lease\": \"$L\"" | grep -q "\"box\": \"$B\"" ||
-		{ echo "$L is not a lease on $B: not touching it"; exit 1; }
+	[ -n "$L" ] || { echo "give your lease id on $B (or FORCE=1)"; exit 2; }
+	lb=$(ssh -o BatchMode=yes "$LAB" "$APP/bin/sgx-lab lease show '$L' --box-only") || { echo "no lease $L"; exit 1; }
+	[ "$lb" = "$B" ] || { echo "$L is a lease on ${lb:-nothing}, not $B: not touching it"; exit 1; }
 fi
 ip=$(ssh -o BatchMode=yes "$LAB" "$APP/bin/sgx-lab find '$B'")
 case $ip in *[!0-9.]* | "") echo "$B not found: $ip"; exit 1 ;; esac

@@ -52,8 +52,9 @@ def main(argv=None):
     cl.add_argument("box")
     cl.add_argument("note")
     ls = sp.add_parser("lease", help="take, renew, release or list a board lease (the MCP's acquire_board ...)")
-    ls.add_argument("op", choices=["acquire", "renew", "release", "list"])
-    ls.add_argument("target", nargs="?", help="acquire: the box; renew/release: the lease id")
+    ls.add_argument("op", choices=["acquire", "renew", "release", "list", "show"])
+    ls.add_argument("target", nargs="?", help="acquire: the box; renew/release/show: the lease id")
+    ls.add_argument("--box-only", action="store_true", help="show: print only the lease's board")
     ls.add_argument("--holder", help="this session's name")
     ls.add_argument("--purpose", default="")
     ls.add_argument("--ttl", type=int, help="minutes (default 60)")
@@ -148,7 +149,7 @@ def main(argv=None):
         print(json.dumps(mcp.clear_attention(a.box, a.note), indent=1, default=str))
     elif a.cmd == "lease":
         from . import leases
-        if a.op in ("acquire", "renew", "release") and not a.target:
+        if a.op in ("acquire", "renew", "release", "show") and not a.target:
             ap.error(f"lease {a.op} needs {'a box' if a.op == 'acquire' else 'a lease id'}")
         try:
             if a.op == "acquire":
@@ -157,6 +158,11 @@ def main(argv=None):
                 r = leases.renew(a.target, a.ttl)
             elif a.op == "release":
                 r = leases.release_lease(a.target, a.attention)
+            elif a.op == "show":
+                r = leases.show(a.target)
+                if a.box_only:
+                    print(r["box"])
+                    return
             else:
                 r = leases.mine(a.holder)
         except (ValueError, KeyError) as e:

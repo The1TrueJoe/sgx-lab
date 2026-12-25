@@ -37,6 +37,10 @@ ssh sgxlab@<lab-host> /srv/sgx-lab/app/bin/sgx-lab lease release <lease id>
 ssh sgxlab@<lab-host> /srv/sgx-lab/app/bin/sgx-lab lease list --holder "<session name>"
 ```
 
+```bash
+ssh sgxlab@<lab-host> /srv/sgx-lab/app/bin/sgx-lab lease show <lease id>
+```
+
 ## Rules
 
 - **Holder:** the session's own name (its title), the same on every call, so others know whom a board is
