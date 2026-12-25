@@ -1,0 +1,20 @@
+# A TI OMAP3630 board (SGX530) that runs from SD. Its NAND is never written.
+name: omap3630-a
+core: sgx530
+soc: OMAP3630
+public_name: an OMAP3630 board
+
+discovery: {plugin: mac-sweep, mac: "02:00:00:00:00:02", subnet: 192.0.2.0/24}
+transport: {plugin: ssh, user: root, legacy_rsa: true}
+power: {plugin: none}
+board: {plugin: running, flash_budget_bytes: 4194304}
+
+sources:
+  userspace: {plugin: github-actions, repo: The1TrueJoe/powervr_sgx, workflow: mesa-debian.yml,
+              artifact: mesa-sgx-armhf-musl, members: [lib, HEAD]}
+
+suites:
+  smoke: {}
+
+storage: {device: mmcblk0, never_write: [mtdblock0, mtdblock1, mtdblock2, mtdblock3]}
+policy: {auto_power_cycle: false, unattended_reboot: false, unattended_ramboot: false, max_job_hours: 4}

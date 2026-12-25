@@ -1,0 +1,42 @@
+# GitHub integration
+
+## Triggers
+
+The poller reads open PRs every `poll_secs` (120) through the REST API. No inbound webhooks: the lab host
+needs no public address.
+
+| Label | Job | Status context |
+|---|---|---|
+| `needs: gate <core>` (e.g. `needs: gate sgx545`) | gate on a board with that core | `lab/<core>-gate` |
+| `perf` | bench on each core the PR has a gate label for (`default_perf_core` when none) | `lab/<core>-perf` |
+| `lab: approve` (`approve_label`) | a maintainer's go-ahead for a fork PR (below) | |
+
+The lab acts only on cores in `live_cores`; a core is added once it has run end to end on its board.
+One job per head commit, job type and core; a new push cancels jobs still queued for the old head. Jobs can
+also be queued through the MCP (`queue_job`; `params.post_status: true` posts the status for that commit).
+
+## Results
+
+- `pending` when queued (or "waiting for a maintainer's lab: approve"), then `success`, `failure` or `error`
+  with a one-line description ("61933 cases: 0 pass→fail, 29 fail→pass").
+- One PR comment per finished job: the case table and stable regressions, or the perf table with change and
+  noise per metric. The status's target URL points at that comment (the lab's own logs are on a private LAN).
+- Public text names the core and the SoC only ("SGX545 on a CE5300 board"). `lab/report.py` scrubs the site's
+  private words, board names, lock names, MAC and IP addresses and `.local` names, and refuses to post if
+  anything is left.
+
+## Who can make the lab run code
+
+A PR's artifacts run on the boards (never on the lab host). The lab queues a labeled PR when:
+
+- its author is in `maintainers` or `allow_authors`, or
+- its branch is in the repository itself (only collaborators can push there), or
+- for any other PR: someone with write, maintain or admin permission applied `lab: approve` (read from the
+  issue's events). The lab removes that label after queueing, so an approval covers one head commit.
+
+Do not register the lab host as a self-hosted runner for a public repository.
+
+## Rate
+
+One `GET /pulls` per poll, plus a few calls per new labeled head (issue events for forks, run lookups,
+artifact downloads), and a status and comment per job: a few hundred calls a day.

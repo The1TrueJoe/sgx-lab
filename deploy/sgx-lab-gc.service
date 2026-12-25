@@ -1,0 +1,7 @@
+[Unit]
+Description=sgx-lab: prune old artifacts and job dirs
+
+[Service]
+Type=oneshot
+User=sgxlab
+ExecStart=/bin/sh -c 'find /srv/sgx-lab/cache/art -mindepth 2 -maxdepth 2 -mtime +7 -exec rm -rf {} +; find /srv/sgx-lab/jobs -mindepth 2 -maxdepth 2 \( -name "kit-*.tgz" -o -name boot -o -name "mod-*.tgz" \) -mtime +2 -exec rm -rf {} +; find /srv/sgx-lab/jobs -mindepth 1 -maxdepth 1 -mtime +60 -exec rm -rf {} +'

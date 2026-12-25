@@ -1,0 +1,94 @@
+# Plugins
+
+Everything board-specific is a plugin. A board's inventory names one plugin per kind and its options:
+
+```yaml
+board: {plugin: kexec-tmpfs, cmdline: "...", flash_budget_bytes: 16777216}
+```
+
+The lab loads the built-ins (`lab/plugins/`), then every `*.py` in the site's `plugins_dir`
+(`/etc/sgx-lab/plugins`), then Python entry points in the group `sgx_lab.plugins`. A plugin is a class:
+
+```python
+from lab.plugins import Plugin, register
+
+@register("power", "my-relay")
+class MyRelay(Plugin):
+    # self.conf: the board's block for this kind, minus "plugin"; self.board: the whole board entry
+    def cycle(self, reason, off_secs=12): ...
+    def state(self): ...
+```
+
+`sgx-lab plugins` lists what is loaded; `sgx-lab check-inventory` instantiates every board's plugins.
+
+## Kinds
+
+### discovery: where is the board
+
+`locate() -> address or None`. Built-ins: `mac-sweep` (conf `mac`, `subnet`: neighbor table, then a ping
+sweep; DHCP may move boards), `static` (conf `address`).
+
+### transport: run commands, move files
+
+`run(cmd, timeout, input=None, check=False, retries=3, binary=False)` returning a `CompletedProcess`,
+`out(cmd)`, `push(local, remote)`, `push_tar(tgz, dir)`, `pull_tar(dir, tgz)`, `alive()`, `addr(refresh)`.
+Raise `BoxGone` when the board cannot be reached and `NotEnrolled` when it refuses the lab's key.
+Built-ins: `ssh` (conf `user`, `port`, `legacy_rsa`). Declared, not written yet: `adb`, `serial-ssh`.
+
+### power: switch a board off and on
+
+`cycle(reason, off_secs)`, `state()`. Raise `PowerRefused` for anything the plugin's own config does not
+allow. Built-ins: `none`, `kasa-hs1xx` (TP-Link Kasa HS100/HS110, legacy local protocol, found by alias; the
+site's `plugs.yaml` must list the alias with `may_cycle: true` and `powers: <board>`). The core asks for an
+automatic cycle only when the board's `policy.auto_power_cycle` is set; an explicit MCP `power_cycle` is
+refused while a session or a running job holds the board.
+
+### board: how the kernel under test gets onto the board
+
+Attributes: `flash_budget_bytes` (per job; the core enforces it), `boots_kernels`.
+Methods: `check_kernel(dir)`, `boot_test(job, dir) -> release`, `restore(job)`, `on_test_kernel(job)`,
+`release_gpu(job)`, `load_modules(job, dir)`. Call `job.charge(nbytes, what)` before any deliberate flash write.
+
+| Plugin | What |
+|---|---|
+| `running` | tests on the kernel the board runs now; writes nothing |
+| `kexec-tmpfs` | one-shot network RAM boot: a small init hook (the only flash write, charged) deletes itself, pulls the kernel over HTTP into a tmpfs and kexecs it; a plain reboot returns to the installed kernel. Options in the class docstring: `cmdline`, `ramboot_marker`, `require_config`, `guard_arg`, `env_file`, `extra_var`, `carry_prefix`, `iface`, `initrd_file`, ... |
+| `uboot-sd-oneshot` | planned: U-Boot boards running from SD |
+| `ce4100-ramboot` | planned: CE4100 boxes whose firmware verifies its kernel; test kernel and initramfs from RAM |
+
+### source: where builds come from
+
+`fetch(side, params) -> (dir, info)` with side `base` or `cand`; `info` has `run`, `sha`, `source`. A board
+has one source per role (`userspace`, `kernel`). Raise `NotReady` while CI is still building (the job retries)
+and `Missing` when it never will.
+
+| Plugin | What |
+|---|---|
+| `github-actions` | conf `repo`, `workflow`, `artifact`, `members` (what goes to the board), `branch` (base default `dev`). Finds the run for a commit, or the base branch's newest green run. Artifacts are cached by run id, so a run staged with `tools/stage-artifact.sh` works without a token on the lab host. |
+| `local` | directories already under `cache_dir` |
+| `release` | an asset of a public GitHub release, downloaded anonymously |
+
+### suite: a test, parsed to a common shape
+
+`script` (in `lab/box/`), `env(job, kits)`, `rig_check()` (paths that must exist on the board), `parse(out, kits)`.
+Shapes: `cases` (gates: per-list `{kit: {test: status}}` plus reruns), `metrics` (bench:
+`{metric: {kit: [values]}}`, plus `lower_better`), `plain`.
+
+| Plugin | Shape | What |
+|---|---|---|
+| `deqp` | cases | mustpass lists through deqp-runner; conf `root`, `mods` |
+| `piglit` | cases | piglit-runner; conf `root`, `profile`; not yet run on hardware |
+| `sgx-bench` | metrics | the kit's own perf programs |
+| `glmark2` | metrics | glmark2 on the board; conf `bin`, `args` |
+| `app-fps` | metrics | scripts in `apps/` printing `fps <n>` |
+| `smoke` | plain | driver load/unload cycles |
+| `custom` | plain | a maintainer's script |
+
+All metric suites of a board share one interleaved `bench.sh` run, so every metric sees the same rounds.
+
+### reporter: where results go
+
+`pending(job_row, desc)`, `post(job_row, status, result, board)`. Public text comes from `lab/report.py`,
+already scrubbed. Built-ins: `dry-run` (writes `status.json` and `comment.md` into the job dir),
+`github-status` (commit status plus PR comment; needs the `github-token` secret), `none`. The job dir, the MCP
+tools and the dashboard always have the full results.

@@ -1,0 +1,20 @@
+[Unit]
+Description=sgx-lab: powervr_sgx board test lab
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=sgxlab
+Group=sgxlab
+ExecStart=/srv/sgx-lab/app/bin/sgx-lab serve
+Restart=on-failure
+RestartSec=20
+# the lab never runs PR code itself: no privileges, read-only system
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/sgx-lab /home/sgxlab/.config/sgx-lab
+PrivateTmp=yes
+MemoryMax=900M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,198 @@
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TMP = tempfile.mkdtemp()
+INV = os.path.join(TMP, "inventory")
+shutil.copytree(os.path.join(HERE, "inventory", "example"), INV, ignore=shutil.ignore_patterns("lab.yaml"))
+cfg = os.path.join(TMP, "lab.yaml")
+with open(cfg, "w") as f:
+    f.write(f"state_dir: {TMP}/state\njobs_dir: {TMP}/jobs\ncache_dir: {TMP}/cache\ninventory_dir: {INV}\n"
+            f"plugins_dir: {TMP}/plugins\nbridge_legacy_locks: true\nprivate_words: [secret-house]\n"
+            f"secrets_dir: {TMP}/secrets\n")
+os.environ["SGXLAB_CONFIG"] = cfg
+sys.path.insert(0, HERE)
+
+from lab import compare, db, inventory, leases, plugins, report, stats   # noqa: E402
+from lab.clock import Deadline                                           # noqa: E402
+from lab.jobs.base import parse_diskstats                                # noqa: E402
+from lab.plugins import kasa_proto as kasa                               # noqa: E402
+from lab.plugins.power import PowerRefused                               # noqa: E402
+
+
+def w(out, d, rows):
+    os.makedirs(f"{out}/{d}")
+    with open(f"{out}/{d}/results.csv", "w") as f:
+        f.write("".join(f"{a},{b},0\n" for a, b in rows))
+
+
+class T(unittest.TestCase):
+    def test_kasa_roundtrip(self):
+        msg = '{"system":{"get_sysinfo":{}}}'
+        enc = kasa.encrypt(msg)
+        self.assertEqual(int.from_bytes(enc[:4], "big"), len(msg))
+        self.assertEqual(kasa.decrypt(enc[4:]), msg)
+
+    def test_stats(self):
+        base = [100, 101, 99, 100, 100.5]
+        self.assertEqual(stats.compare(base, [99.5, 100, 100.2, 99.8, 100.1])["verdict"], "same")
+        self.assertEqual(stats.compare(base, [90, 91, 89, 90, 90])["verdict"], "regression")
+        self.assertEqual(stats.compare(base, [110, 111, 109, 110, 112])["verdict"], "improvement")
+        self.assertEqual(stats.compare([10, 10.1, 9.9], [11, 11, 11], higher_is_better=False)["verdict"], "regression")
+        self.assertEqual(stats.compare([100, 120, 80, 110, 90], [95, 115, 85, 105, 88])["verdict"], "same")
+
+    def test_scrub(self):
+        t = "ce5300-a at 192.0.2.7 (02:00:00:00:00:01) near secret-house, host lab.local, lock ce5300-a.lock"
+        s = report.scrub(t)
+        self.assertNotRegex(s, r"ce5300-a|192\.0\.2|02:00|secret-house|lab\.local")
+        for bad in ("on ce5300-a", ".".join(["10", "1", "2", "3"]), "secret-house"):
+            with self.assertRaises(ValueError):
+                report.assert_public(bad)
+        report.assert_public("dEQP-GLES3.functional.texture.filtering.3d on a CE5300 board")
+
+    def test_public_board(self):
+        self.assertEqual(inventory.public_board(inventory.box("ce5300-a")), "SGX545 on a CE5300 board")
+        for n in inventory.boxes():
+            report.assert_public(inventory.public_board(inventory.box(n)))
+
+    def test_plugins_load(self):
+        a = plugins.available()
+        for kind, names in {"board": ["running", "kexec-tmpfs"], "suite": ["deqp", "piglit", "sgx-bench", "smoke"],
+                            "source": ["github-actions", "local", "release"], "reporter": ["dry-run", "github-status"],
+                            "power": ["none", "kasa-hs1xx"], "transport": ["ssh"], "discovery": ["mac-sweep"]}.items():
+            self.assertTrue(set(names) <= set(a[kind]), kind)
+        for n, b in inventory.boxes().items():
+            for k in ("discovery", "transport", "power", "board"):
+                inventory.plugin(b, k)
+            for s in b["suites"]:
+                inventory.suite(b, s)
+
+    def test_site_plugin_dir(self):
+        os.makedirs(f"{TMP}/plugins", exist_ok=True)
+        # the registry was loaded already by other tests: register directly the way a site file would
+        from lab.plugins import register, Plugin
+
+        @register("power", "test-noop")
+        class P(Plugin):
+            def cycle(self, reason, off_secs=0):
+                return "ok"
+        self.assertIs(plugins.get("power", "test-noop"), P)
+
+    def test_classify(self):
+        out = tempfile.mkdtemp()
+        w(out, "gles2-base", [("a", "Pass"), ("b", "Fail"), ("c", "Pass"), ("d", "Pass")])
+        w(out, "gles2-cand", [("a", "Fail"), ("b", "Pass"), ("c", "Pass"), ("d", "Fail")])
+        for r in (1, 2):
+            w(out, f"gles2-base-r{r}", [("a", "Pass"), ("b", "Fail"), ("d", "Pass")])
+            w(out, f"gles2-cand-r{r}", [("a", "Fail"), ("b", "Pass"), ("d", "Pass" if r == 1 else "Fail")])
+        s = inventory.suite(inventory.box("ce5300-a"), "deqp")
+
+        class J:
+            params = {"mods": ["gles2"]}
+        res = compare.cases(s.parse(out, ["base", "cand"], J()))["dEQP-GLES2"]
+        self.assertEqual([x["test"] for x in res["regressions"]], ["a"])
+        self.assertEqual([x["test"] for x in res["fixes"]], ["b"])
+        self.assertEqual([x["test"] for x in res["flaky"]], ["d"])
+
+    def test_diskstats(self):
+        t = " 179       0 mmcblk0 100 0 2000 50 30 0 640 20 0 0 0\n 179       1 mmcblk0p1 90 0 1800 40 30 0 640 20 0 0 0\n"
+        d = parse_diskstats(t)
+        self.assertEqual(d["mmcblk0"][1], 640)
+
+    def test_lease_bridge(self):
+        free = {"held": False, "owner": None, "ours": False}
+        self.assertEqual(leases.try_acquire("ce5300-a", 7, "sgx-lab job 7"), "pending-legacy")
+        self.assertIsNone(leases.try_acquire("ce5300-a", 8, "sgx-lab job 8"))
+        st = {"ce5300-a.lock": dict(free)}
+        r = leases.bridge_sync(st)
+        self.assertEqual(r["locks"], ["ce5300-a.lock"])
+        self.assertIn({"take": "ce5300-a", "lock": "ce5300-a.lock", "job": 7, "holder": "sgx-lab job 7"}, r["actions"])
+        st["ce5300-a.lock"] = {"held": True, "owner": "sgx-lab job 7 ...", "ours": True}
+        leases.bridge_sync(st)
+        self.assertEqual(leases.get("ce5300-a")["state"], "granted")
+        leases.release("ce5300-a", 7)
+        self.assertIn({"release": "ce5300-a", "lock": "ce5300-a.lock"}, leases.bridge_sync(st)["actions"])
+        st["ce5300-a.lock"] = {"held": True, "owner": "someone else", "ours": False}
+        leases.bridge_sync(st)
+        leases.bridge_sync(st)
+        self.assertEqual(leases.get("ce5300-a")["state"], "external")
+        self.assertEqual(leases.try_acquire("ce5300-a", 9, "sgx-lab job 9"), "waiting")
+        st["ce5300-a.lock"] = dict(free)
+        leases.bridge_sync(st)
+        self.assertEqual(leases.get("ce5300-a")["state"], "pending-legacy")
+
+    def test_mcp_list(self):
+        from lab import mcp
+        r = mcp.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        names = {t["name"] for t in r["tools"]}
+        self.assertTrue({"list_boxes", "queue_job", "power_cycle", "wear_report", "results_diff"} <= names)
+        r = mcp.handle({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        self.assertEqual(r["protocolVersion"], "2025-06-18")
+        boxes = mcp.list_boxes()
+        self.assertEqual({b["box"] for b in boxes}, {"ce5300-a", "omap3630-a", "ce4100-a"})
+
+    def test_power_policy(self):
+        with self.assertRaises(PowerRefused):
+            inventory.plugin(inventory.box("ce5300-a"), "power").cycle("test")
+        p = inventory.plugin(inventory.box("ce4100-a"), "power")
+        p._check()                                   # allowed by plugs.yaml
+        p.conf = dict(p.conf, alias="plug-d")
+        with self.assertRaises(PowerRefused):
+            p._check()
+
+    def test_kexec_hook(self):
+        bp = inventory.plugin(inventory.box("ce5300-a"), "board")
+        h = bp.hook("http://192.0.2.10:8545/boot/1/" + "0" * 24, "d41d8cd98f00b204e9800998ecf8427e", None)
+        self.assertIn("rm -f '/etc/init.d/S00labboot'", h.splitlines()[4])
+        self.assertNotIn("@", h.replace("@URL@", "").split("http://")[0])
+        self.assertIn("lab.ramboot=1", h)
+        bp.conf = dict(bp.conf, cmdline="no marker here")
+        with self.assertRaises(Exception):
+            bp.hook("u", "m", None)
+
+    def test_kexec_refuses_wrong_kernel(self):
+        from lab.plugins.boards import BootRefused
+        bp = inventory.plugin(inventory.box("ce5300-a"), "board")
+        k = tempfile.mkdtemp()
+        open(f"{k}/bzImage", "w").write("x")
+        open(f"{k}/config", "w").write('CONFIG_BUILTIN_DTB_NAME="other"\n')
+        with self.assertRaises(BootRefused):
+            bp.check_kernel(k)
+        open(f"{k}/config", "w").write('CONFIG_BUILTIN_DTB_NAME="ce5300-a"\n')
+        bp.check_kernel(k)
+
+    def test_deadline_pause(self):
+        d = Deadline(100)
+        d.wall -= 3600                        # pretend the host was saved for an hour
+        self.assertGreater(d.check_pause(), 3000)
+        self.assertGreater(d.left(), 3000)
+
+    def test_dry_run_reporter(self):
+        from lab.plugins.reporters import DryRun
+        row = {"id": 42, "type": "gate", "sha": "a" * 40, "context": "lab/sgx545-gate", "pr": 5, "params": "{}"}
+        res = {"verdict": "success", "builds": {"base": {"sha": "b" * 40}, "cand": {"sha": "a" * 40}},
+               "lists": {"dEQP-GLES2": {"cases": 3, "base_pass": 2, "cand_pass": 3, "regressions": [],
+                                        "fixes": [{"test": "x", "base": ["Fail"], "cand": ["Pass"]}],
+                                        "flaky": [], "changed": []}}}
+        DryRun({}).post(row, "done", res, inventory.box("ce5300-a"))
+        st = json.loads(open(f"{TMP}/jobs/42/status.json").read().splitlines()[-1])
+        self.assertEqual(st["state"], "success")
+        with open(f"{TMP}/jobs/42/comment.md") as f:
+            body = f.read()
+        self.assertIn("SGX545 on a CE5300 board", body)
+        self.assertNotIn("ce5300-a", body)
+
+    def test_queue_needs_capable_board(self):
+        from lab import service
+        with self.assertRaises(ValueError):
+            service.queue("gate", core="sgx530")          # the example SGX530 board has no case suites
+        with self.assertRaises(ValueError):
+            service.queue("gate", core="sgx545", params={"kind": "kernel", "kernel_artifact": "nope"})
+
+
+if __name__ == "__main__":
+    unittest.main()

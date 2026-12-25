@@ -1,0 +1,325 @@
+"""Job harness: per-job directory on the lab host, board-side tmpfs work dir, detached run, polling,
+log streaming, and the policies the core enforces whatever a plugin does:
+
+- oops means stop: a new oops/BUG in dmesg stops the run and holds the board (no forced reboot, no sysrq);
+- flash budget: writes to the board's storage device during the job, plus what plugins charge for their
+  own writes, may not pass the board plugin's flash_budget_bytes; past it the run stops and the board is held;
+- host pauses (the lab host is a VM that may be saved at any time) extend deadlines and never drop a lease.
+"""
+import json
+import os
+import shlex
+import tarfile
+import time
+import traceback
+from .. import db, inventory, leases
+from ..clock import Deadline
+from ..config import APP, CFG
+from ..plugins.sources import safe_extract_tar
+from ..plugins.transport import BoxGone, NotEnrolled
+
+BOXSCRIPTS = os.path.join(APP, "lab", "box")
+OOPS_RE = "Oops|BUG:|general protection|Call Trace"
+
+
+class JobFailed(Exception):
+    pass
+
+
+class Wedged(Exception):
+    pass
+
+
+class FlashBudget(Exception):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+def jobdir(job_id):
+    d = os.path.join(CFG["jobs_dir"], str(job_id))
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def parse_diskstats(text):
+    """{device: (sectors_read, sectors_written, writes_completed)} from /proc/diskstats."""
+    out = {}
+    for line in text.splitlines():
+        f = line.split()
+        if len(f) >= 10:
+            try:
+                out[f[2]] = (int(f[5]), int(f[9]), int(f[7]))
+            except ValueError:
+                pass
+    return out
+
+
+class Job:
+    kind = "base"
+
+    def __init__(self, row, b):
+        self.row = row
+        self.id = row["id"]
+        self.params = json.loads(row["params"] or "{}")
+        self.b = b
+        self.box = inventory.plugin(b, "transport")
+        self.bp = inventory.plugin(b, "board")
+        self.dev = b["storage"].get("device")
+        self.budget = self.bp.flash_budget_bytes
+        self.charged = 0
+        self.dir = jobdir(self.id)
+        self.bdir = f"/tmp/sgxlab/{self.id}"
+        self.logf = open(os.path.join(self.dir, "lab.log"), "a", buffering=1)
+        self.result = {}
+        self.wear = {}
+        self.s0 = None
+        bl = self.params.get("builds") or self.params.get("kits") or {}
+        self.builds = {k: dict(v, tgz=os.path.join(self.dir, f"kit-{k}.tgz")) for k, v in bl.items()} or None
+
+    # bookkeeping
+    def log(self, msg, level="info"):
+        self.logf.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {msg}\n")
+        db.event(msg, job_id=self.id, box=self.b["name"], level=level)
+
+    def phase(self, p):
+        db.conn().execute("UPDATE jobs SET phase=? WHERE id=?", (p, self.id))
+        self.log(f"phase: {p}")
+
+    def check_cancel(self):
+        r = db.one("SELECT status FROM jobs WHERE id=?", self.id)
+        if r and r["status"] == "cancelling":
+            raise Cancelled("cancelled")
+
+    def max_secs(self, default_hours=None):
+        return int(self.b["policy"].get("max_job_hours", default_hours or 6) * 3600)
+
+    # flash budget
+    def charge(self, nbytes, what):
+        """A plugin calls this before it writes flash on purpose. Refuses past the budget."""
+        if self.charged + nbytes > self.budget:
+            raise FlashBudget(f"{what}: {nbytes} B would pass the flash budget ({self.charged}/{self.budget} B used)")
+        self.charged += nbytes
+        db.wear(self.b["name"], f"charged:{what}", nbytes, self.id)
+
+    def dev_written(self, ds_a, ds_b):
+        if not self.dev or self.dev not in ds_b:
+            return None
+        return (ds_b[self.dev][1] - ds_a.get(self.dev, (0, 0, 0))[1]) * 512
+
+    # board side
+    def snapshot(self, tag):
+        """dmesg + diskstats + eMMC life fields, saved under the job dir. Read-only on the board."""
+        dev = self.dev or ""
+        life = (f"for f in life_time pre_eol_info; do echo $f=$(cat /sys/block/{dev}/device/$f 2>/dev/null); done; "
+                if dev.startswith("mmc") else "")
+        out = self.box.out(f"cat /proc/diskstats 2>/dev/null; echo '@@'; uname -r; cat /proc/cmdline; echo '@@'; "
+                           f"{life}cat /proc/uptime", timeout=60)
+        parts = out.split("@@\n")
+        mid = parts[1].splitlines() if len(parts) > 1 else []
+        tail = parts[2].strip().splitlines() if len(parts) > 2 else ["0"]
+        snap = {"t": time.time(), "diskstats": parse_diskstats(parts[0]),
+                "uname": mid[0] if mid else "", "cmdline": mid[1] if len(mid) > 1 else "",
+                "extra": "\n".join(tail[:-1]), "uptime": float(tail[-1].split()[0])}
+        with open(os.path.join(self.dir, f"dmesg-{tag}.txt"), "w") as f:
+            f.write(self.box.run("dmesg", timeout=60).stdout)
+        with open(os.path.join(self.dir, f"snap-{tag}.json"), "w") as f:
+            json.dump(snap, f, indent=1)
+        return snap
+
+    def written(self, a, b):
+        """Bytes written per partition of the storage device between snapshots a and b (same boot)."""
+        res = {}
+        for name, (r1, w1, n1) in b["diskstats"].items():
+            if self.dev and not name.startswith(self.dev):
+                continue
+            r0, w0, n0 = a["diskstats"].get(name, (0, 0, 0))
+            if w1 - w0 or name == self.dev:
+                res[name] = {"bytes_written": (w1 - w0) * 512, "writes": n1 - n0}
+        return res
+
+    def oopses(self):
+        return int(self.box.out(f"dmesg | grep -ciE '{OOPS_RE}' || true", timeout=60).strip() or 0)
+
+    def wait_enrolled(self, secs=900):
+        """First lease on a board: the site's enrollment step adds the lab key (docs/operations.md)."""
+        dl = Deadline(secs)
+        while True:
+            try:
+                self.box.run("true", timeout=30, retries=2)
+                return
+            except NotEnrolled:
+                db.conn().execute("UPDATE boxes SET enrolled=0 WHERE name=?", (self.b["name"],))
+                if dl.expired():
+                    raise
+                self.phase("waiting for the lab key to be enrolled on the board")
+                time.sleep(20)
+
+    def prepare(self):
+        self.wait_enrolled()
+        self.phase("prepare-board")
+        for s in ("common.sh", "prep.sh", "start.sh"):
+            self.box.push(os.path.join(BOXSCRIPTS, s), f"/tmp/sgxlab-{s}")
+        p = self.box.run(f"sh /tmp/sgxlab-prep.sh {self.bdir} && mv /tmp/sgxlab-common.sh /tmp/sgxlab-start.sh "
+                         f"{self.bdir}/ && rm -f /tmp/sgxlab-prep.sh", timeout=60)
+        if p.returncode != 0:
+            raise JobFailed(f"board tmpfs: {p.stdout.strip()} {p.stderr.strip()}")
+        self.log(f"board work dir {self.bdir}: {p.stdout.strip()}; flash budget {self.budget} B")
+        self.oops0 = self.oopses()
+        self.s0 = self.snapshot("before")
+
+    def check_rig(self, suites):
+        paths = [p for _, s in suites for p in s.rig_check()]
+        if not paths:
+            return
+        miss = self.box.out("for f in " + " ".join(shlex.quote(p) for p in paths) +
+                            "; do [ -e \"$f\" ] || echo \"$f\"; done; true").split()
+        if miss:
+            raise JobFailed(f"rig incomplete on the board: {' '.join(miss)}")
+
+    def write_env(self, env):
+        text = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in env.items())
+        self.box.run(f"cat > {self.bdir}/env", input=text, timeout=30, check=True)
+
+    def run_detached(self, script, env, max_secs, local=None):
+        self.box.push(local or os.path.join(BOXSCRIPTS, script), f"{self.bdir}/{script}")
+        self.write_env(env)
+        st = self.box.out(f"sh {self.bdir}/start.sh {self.bdir} {self.bdir}/{script}", timeout=30).strip()
+        self.log(f"started {script} on the board: {st}")
+        return self.wait(max_secs)
+
+    def wait(self, max_secs, poll=20):
+        dl, off, gone = Deadline(max_secs), 0, None
+        logp = os.path.join(self.dir, "board.log")
+        base_ds = self.s0["diskstats"] if self.s0 else {}
+        while True:
+            time.sleep(poll)
+            p = dl.check_pause()
+            if p:
+                self.log(f"lab host was paused {int(p)} s; deadline extended, lease kept; re-checking the board", "warn")
+                gone = None
+                try:
+                    self.box.addr(refresh=True)
+                except BoxGone:
+                    pass
+            try:
+                self.check_cancel()
+            except Cancelled:
+                self.kill_board()
+                raise
+            if dl.left() <= 0:
+                self.kill_board()
+                raise JobFailed(f"ran over {max_secs // 60} min")
+            try:
+                out = self.box.run(f"cat {self.bdir}/status; echo @@; tail -c +{off + 1} {self.bdir}/log; echo @@; "
+                                   f"dmesg | grep -ciE '{OOPS_RE}'; echo @@; cat /proc/diskstats",
+                                   timeout=60, retries=2).stdout
+                gone = None
+            except (BoxGone, TimeoutError) as e:
+                gone = gone or Deadline(600)
+                if gone.expired():
+                    raise Wedged(f"board unreachable for 10 min: {e}")
+                continue
+            status, chunk, oo, ds = (out.split("@@\n") + ["", "", "0", ""])[:4]
+            if chunk:
+                with open(logp, "a") as f:
+                    f.write(chunk)
+                off += len(chunk.encode())
+            if int(oo.strip() or "0") > self.oops0:
+                self.kill_board()
+                raise Wedged("kernel oops/BUG in dmesg")
+            w = self.dev_written(base_ds, parse_diskstats(ds)) if base_ds else None
+            if w is not None and w + self.charged > self.budget:
+                self.kill_board()
+                raise FlashBudget(f"{w} B written to {self.dev} during the job (+{self.charged} B charged) "
+                                  f"passes the {self.budget} B budget")
+            status = status.strip()
+            if status.startswith("done"):
+                rc = int(status.split()[1]) if len(status.split()) > 1 else -1
+                self.log(f"board script finished rc={rc}")
+                return rc
+
+    def kill_board(self):
+        try:
+            self.box.run(f"p=$(cat {self.bdir}/pid 2>/dev/null) && kill -TERM -$p 2>/dev/null; sleep 2; "
+                         f"kill -KILL -$p 2>/dev/null; true", timeout=30, retries=1)
+        except Exception:
+            pass
+
+    def collect(self, tag=""):
+        self.phase("collect")
+        tgz = os.path.join(self.dir, f"out{tag}.tgz")
+        if self.box.pull_tar(f"{self.bdir}/out", tgz):
+            with tarfile.open(tgz) as tf:
+                safe_extract_tar(tf, os.path.join(self.dir, "out"))
+        s1 = self.snapshot(f"after{tag}")
+        key = f"job{tag}"
+        if self.s0 and s1["uptime"] > self.s0["uptime"]:
+            self.wear[key] = self.written(self.s0, s1)
+        else:
+            self.wear[key + "_note"] = "board rebooted during the job: counters not comparable"
+        for dev, w in self.wear.get(key, {}).items():
+            db.wear(self.b["name"], f"bytes_written:{dev}", w["bytes_written"], self.id)
+        self.wear["charged"] = self.charged
+        if s1.get("extra"):
+            db.wear(self.b["name"], "emmc_life", s1["extra"], self.id)
+        total = self.wear.get(key, {}).get(self.dev, {}).get("bytes_written")
+        if total is not None and total + self.charged > self.budget:
+            raise FlashBudget(f"{total} B written during the job passes the {self.budget} B budget")
+
+    def cleanup_board(self):
+        try:
+            self.box.run(f"rm -rf {self.bdir}; rmdir /tmp/sgxlab 2>/dev/null; grep -q ' /tmp/sgxlab ' /proc/mounts "
+                         f"&& [ -z \"$(ls /tmp/sgxlab)\" ] && umount /tmp/sgxlab; true", timeout=60, retries=2)
+        except Exception as e:
+            self.log(f"cleanup: {e}", "warn")
+
+    # override
+    def resolve(self):
+        """Lab-side preparation before taking a board (artifact downloads)."""
+
+    def execute(self):
+        raise NotImplementedError
+
+
+def wedge(job, why, cycle_ok=True):
+    """Stop, capture what we can, hold the board. Power-cycle only where the inventory allows it."""
+    name = job.b["name"]
+    job.log(f"STOP: {why}", "error")
+    try:
+        job.snapshot("wedge")
+    except Exception:
+        pass
+    leases.set_health(name, "needs_attention", f"job {job.id}: {why}")
+    if cycle_ok and job.b["policy"].get("auto_power_cycle") and "unreachable" in why:
+        try:
+            r = inventory.plugin(job.b, "power").cycle(f"job {job.id} wedge: {why}",
+                                                       job.b["policy"].get("power_off_secs", 12))
+            job.log(f"auto power cycle: {r}", "warn")
+        except Exception as e:
+            job.log(f"power cycle refused/failed: {e}", "error")
+
+
+def run_job(job):
+    """Runs execute() with the board lease granted. Returns (status, error)."""
+    try:
+        job.execute()
+        return "done", None
+    except Cancelled:
+        return "cancelled", "cancelled"
+    except Wedged as e:
+        wedge(job, str(e))
+        return "error", f"board needs attention: {e}"
+    except FlashBudget as e:
+        wedge(job, f"flash budget: {e}", cycle_ok=False)
+        return "error", f"board held: {e}"
+    except NotEnrolled as e:
+        return "failed", str(e)
+    except BoxGone as e:
+        wedge(job, f"unreachable: {e}")
+        return "error", str(e)
+    except Exception as e:
+        job.log(traceback.format_exc(), "error")
+        return "failed", f"{type(e).__name__}: {e}"

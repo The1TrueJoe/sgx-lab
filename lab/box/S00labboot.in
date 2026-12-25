@@ -1,0 +1,34 @@
+#!/bin/sh
+# sgx-lab one-shot RAM boot: pull a test kernel over HTTP into tmpfs and kexec it, before any service
+# touches the GPU. Deletes itself first; on any failure the board boots normally. Nothing lands on flash.
+[ "$1" = start ] || exit 0
+rm -f '@HOOK@'
+sync
+mount -t proc proc /proc 2>/dev/null
+mount -t sysfs sys /sys 2>/dev/null
+G='@GUARD@'
+[ -n "$G" ] && case " $(cat /proc/cmdline) " in *" $G"*) exit 0 ;; esac
+U='@URL@' M='@MD5@' EF='@ENV_FILE@' EV='@EXTRA_VAR@' CP='@CARRY_PREFIX@' IF='@IFACE@'
+[ -n "$EF" ] && [ -r "$EF" ] && . "$EF"
+X=
+[ -n "$EV" ] && eval "X=\${$EV}"
+if [ -n "$CP" ]; then
+	for a in $(cat /proc/cmdline); do case "$a" in "$CP"*) X="$X $a" ;; esac; done
+fi
+K=/dev/shm/labboot
+mkdir -p $K && mount -t tmpfs -o size=@TMPFS_MB@m tmpfs $K || exit 0
+ip link set "$IF" up
+i=0
+while [ $i -lt 4 ]; do udhcpc -i "$IF" -n -q -t 4 -T 2 >/dev/null 2>&1 && break; i=$((i + 1)); done
+wget -q -O $K/kernel "$U/kernel" || { echo "labboot: fetch failed, normal boot" >&2; umount $K; exit 0; }
+[ "$(md5sum $K/kernel | cut -d' ' -f1)" = "$M" ] || { echo "labboot: md5 mismatch" >&2; umount $K; exit 0; }
+I=
+if [ '@INITRD@' = 1 ]; then
+	wget -q -O $K/initrd "$U/initrd" || { umount $K; exit 0; }
+	I="--initrd=$K/initrd"
+fi
+wget -q -O /dev/null "$U/fetched" 2>/dev/null
+echo "labboot: kexec $U"
+kexec -l $K/kernel $I --command-line='@CMDLINE@'"${X:+ $X}" && sync && kexec -e
+echo "labboot: kexec failed, booting normally" >&2
+exit 0

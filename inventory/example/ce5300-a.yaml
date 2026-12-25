@@ -1,0 +1,53 @@
+# An Intel CE5300 board (SGX545) with an eMMC Linux install and a userspace dEQP rig.
+# Addresses here are documentation values (RFC 5737, locally administered MAC): use your own in your site
+# inventory, which lives outside this repo (/etc/sgx-lab/inventory by default).
+name: ce5300-a                 # local name: never appears in public text
+core: sgx545
+soc: CE5300
+public_name: a CE5300 board    # what public text calls it
+legacy_lock: ce5300-a.lock     # optional: a mkdir lock other users take (bridge/README.md)
+
+discovery: {plugin: mac-sweep, mac: "02:00:00:00:00:01", subnet: 192.0.2.0/24}
+transport: {plugin: ssh, user: root}
+power: {plugin: none}
+
+board:
+  plugin: kexec-tmpfs
+  flash_budget_bytes: 16777216
+  cmdline: "console=ttyS0,115200 root=/dev/mmcblk0p1 rootwait rw lab.ramboot=1"
+  ramboot_marker: lab.ramboot=1
+  require_config: ['CONFIG_BUILTIN_DTB_NAME="ce5300-a"']   # refuse kernels built for another board
+  gpu_release_cmd: "/etc/init.d/S95display stop >/dev/null 2>&1; true"
+  test_release: 7.3.3
+
+sources:
+  userspace:
+    plugin: github-actions
+    repo: The1TrueJoe/powervr_sgx
+    workflow: mesa-debian.yml
+    artifact: mesa-sgx-x86_64-kit
+    members: [lib, HEAD, tests/sgx_perfmicro, tests/sgx_es2gears, tests/sgx_bigscene]
+  kernel:
+    plugin: github-actions
+    repo: The1TrueJoe/powervr_sgx
+    workflow: powervr-sgx.yml
+    artifact: powervr-sgx-ce5300-a
+
+suites:
+  deqp: {root: /root/deqp, mods: [gles2, gles3]}
+  sgx-bench: {}
+  glmark2: {bin: glmark2-es2-drm}
+  smoke: {}
+
+storage:
+  device: mmcblk0
+  never_write: [mmcblk0boot0, mmcblk0boot1]
+
+policy:
+  auto_power_cycle: false
+  unattended_reboot: true
+  unattended_ramboot: true
+  max_job_hours: 6
+
+hazards:
+  - "Free text shown in box_status: what a person driving this board must know."

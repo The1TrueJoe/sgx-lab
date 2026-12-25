@@ -1,0 +1,104 @@
+"""gate: base vs candidate with the board's case suites (dEQP, piglit), cases that differ rerun twice.
+
+kind=userspace (default): base and candidate userspace kits in board tmpfs, same boot, installed kernel.
+kind=kernel: each side's kernel on its own one-shot RAM boot (board plugin), base userspace on both;
+             experimental until proven on hardware."""
+import os
+import tarfile
+from . import builds
+from .base import Job, JobFailed
+from .. import compare, inventory
+
+
+class Gate(Job):
+    kind = "gate"
+
+    def suites(self):
+        want = self.params.get("suites")
+        s = inventory.suites_of(self.b, "cases")
+        s = [x for x in s if not want or x[0] in want]
+        if not s:
+            raise JobFailed(f"{self.b['name']} has no case suites{' named ' + ','.join(want) if want else ''}")
+        return s
+
+    def gate_kind(self):
+        k = self.params.get("kind", "userspace")
+        return "userspace" if k == "mesa" else k
+
+    def resolve(self):
+        sides = ("base", "cand") if self.gate_kind() == "userspace" else ("base",)
+        self.builds = builds.resolve_userspace(self, sides)
+
+    def run_suites(self, kits):
+        rc = 0
+        for name, s in self.suites():
+            self.phase(f"run-{name}")
+            r = self.run_detached(s.script, s.env(self, kits), self.max_secs())
+            rc = rc or r
+            if r == 70:
+                break
+        return rc
+
+    def execute(self):
+        self.wait_enrolled()
+        self.check_rig(self.suites())
+        kind = self.gate_kind()
+        if kind == "userspace":
+            self.prepare()
+            builds.push(self, self.builds)
+            self.bp.release_gpu(self)
+            rc = self.run_suites(["base", "cand"])
+            self.collect()
+        elif kind == "kernel":
+            rc = self.kernel_gate()
+        else:
+            raise JobFailed(f"unknown gate kind {kind}")
+        self.analyse(rc)
+        self.cleanup_board()
+
+    def kernel_gate(self):
+        if not self.params.get("experimental"):
+            raise JobFailed("kernel gates are experimental until proven on hardware: pass experimental=true")
+        if not self.bp.boots_kernels:
+            raise JobFailed(f"{self.b['name']} ({self.bp.plugin_name}) does not boot test kernels")
+        sides = {s: builds.resolve_kernel(self, s)[0] for s in ("cand", "base")}
+        for d in sides.values():
+            self.bp.check_kernel(d)
+        rc = 0
+        for side, kdir in sides.items():
+            self.phase(f"boot-{side}")
+            self.bp.boot_test(self, kdir)
+            try:
+                self.prepare()
+                mt = os.path.join(self.dir, f"mod-{side}.tgz")
+                with tarfile.open(mt, "w:gz") as tf:
+                    tf.add(os.path.join(kdir, "modules"), arcname="mod")
+                self.box.push_tar(mt, self.bdir)
+                self.box.push_tar(self.builds["base"]["tgz"], self.bdir)
+                if side != "base":
+                    self.box.run(f"mv {self.bdir}/kit-base {self.bdir}/kit-{side}", timeout=30, check=True)
+                self.bp.release_gpu(self)
+                self.log(f"{side} modules: {self.bp.load_modules(self, self.bdir + '/mod')}")
+                r = self.run_suites([side])
+                rc = rc or r
+                self.collect(tag=f"-{side}")
+            finally:
+                self.phase(f"restore-{side}")
+                self.bp.restore(self)
+            if r == 70:
+                break
+        return rc
+
+    def analyse(self, rc):
+        out = os.path.join(self.dir, "out")
+        lists = {}
+        for name, s in self.suites():
+            lists.update(compare.cases(s.parse(out, ["base", "cand"], self)))
+        logp = os.path.join(self.dir, "board.log")
+        log = open(logp).read() if os.path.exists(logp) else ""
+        regress = sum(len(v["regressions"]) for v in lists.values())
+        empty = all(v["cases"] == 0 for v in lists.values())
+        self.result = {"rc": rc, "lists": lists, "builds": self.params.get("builds", {}),
+                       "stop": "STOP: oops" in log, "wear": self.wear,
+                       "rs_end": next((l for l in reversed(log.splitlines()) if l.startswith("== end")), "")}
+        self.result["verdict"] = "error" if empty or rc != 0 else ("failure" if regress else "success")

@@ -1,0 +1,41 @@
+# Inventory
+
+The inventory is site data and stays out of this repo. The lab reads one YAML file per board from
+`inventory_dir` (default `/etc/sgx-lab/inventory`), plus `plugs.yaml` there. Settings are in `lab.yaml`
+(`/etc/sgx-lab/lab.yaml` or `$SGXLAB_CONFIG`). Examples: [inventory/example](../inventory/example).
+
+## A board
+
+| Key | Required | Meaning |
+|---|---|---|
+| `name` | yes | the local name; used in the lab, never in public text |
+| `core` | yes | `sgx530`, `sgx535`, `sgx545`, ... |
+| `soc` | yes | `CE5300`, `OMAP3630`, ... |
+| `public_name` | yes | how public text names the board: "a CE5300 board" |
+| `discovery` | yes | plugin and options ([plugins.md](plugins.md)) |
+| `transport` | no | default `{plugin: ssh}` |
+| `power` | no | default `{plugin: none}` |
+| `board` | no | default `{plugin: running}`; includes `flash_budget_bytes` |
+| `sources` | for gate/bench | `{userspace: {...}, kernel: {...}}` |
+| `suites` | for jobs | `{<suite>: {options}}`; the key is the plugin name unless `plugin:` is given |
+| `storage` | no | `device` (whose writes are counted, e.g. `mmcblk0`), `never_write` (documentation for people) |
+| `policy` | no | `auto_power_cycle`, `unattended_reboot`, `unattended_ramboot` (all default false), `max_job_hours`, `power_off_secs` |
+| `legacy_lock` | no | the board's lock name in an existing mkdir-lock scheme ([operations.md](operations.md)) |
+| `hazards` | no | free text shown in `box_status` |
+
+## plugs.yaml
+
+```yaml
+plugs:
+  <alias>: {powers: <board name>, may_cycle: true, subnet: <cidr>}
+  <alias>: {powers: <anything>, may_cycle: false, note: never switch}
+```
+
+A power plugin switches a plug only when it is listed with `may_cycle: true` and `powers:` the board asking.
+
+## lab.yaml
+
+See [inventory/example/lab.yaml](../inventory/example/lab.yaml) and `lab/config.py` for every key. The ones a
+site always sets: `inventory_dir`, `repo`, `maintainers`, `allow_authors`, `live_cores`, `reporter`,
+`http_allow`, `private_words` (words that must never reach public text: house names, host names, project
+names; every board's `name` and `legacy_lock` are added automatically).

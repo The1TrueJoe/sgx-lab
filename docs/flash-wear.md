@@ -1,0 +1,51 @@
+# Flash wear
+
+The boards are meant to last. The rule: **tests barely touch onboard flash.** Kernels, initrds, modules,
+test payloads and every result live in RAM on the board; logs and results stream off over ssh; and every job
+records how many bytes it wrote to the board's flash device, against a budget the core enforces.
+
+## What lives where
+
+| Thing | Where |
+|---|---|
+| Userspace kits (base, candidate) | `/tmp/sgxlab/<job>/kit-*` on a tmpfs, checked by `prep.sh` |
+| dEQP/piglit results, runner logs | the job tmpfs, tarred back to the lab (qpa files deleted on the board) |
+| Board log | `$D/log` on the tmpfs, streamed to the lab every 20 s |
+| RAM-boot kernel (`kexec-tmpfs`) | fetched over HTTP from the lab into a tmpfs by a one-shot hook, then kexec'd |
+| Test kernel modules | the job tmpfs |
+| Test rig (deqp-runner, dEQP binaries, mustpass, piglit) | installed once, read only; jobs never rewrite it |
+
+`lab/box/prep.sh` mounts a tmpfs at `/tmp/sgxlab` unless that path already is tmpfs or ramfs, and the job
+stops if the work dir is on anything else.
+
+## RAM boot without copying the kernel to flash
+
+`lab/box/S00labboot.in` is the only file a `kexec-tmpfs` boot writes: about 1.7 KB in the init dir, charged to
+the job's budget. It runs at the start of boot (before services, where a kexec is reliable), deletes itself
+and syncs first, so a hang recovers to the normal boot with a power cycle. Then it mounts a tmpfs, brings the
+network up with `udhcpc`, fetches the job's kernel from `http://<lab>:8545/boot/<job>/<random token>/kernel`,
+checks its md5 against the one baked into the hook, tells the lab it fetched it, and kexecs it with the
+board's cmdline, which carries a marker argument so the lab can tell the boots apart.
+
+Any failure falls through to the normal boot, which the job then sees as "not the test kernel". The lab
+refuses a kernel whose config lacks the board's `require_config` lines, and arms the hook only from the
+normal boot. A plain reboot returns the board to its installed kernel.
+
+The test kernel may still mount a flash root read-write, and its services write what services write; that
+shows up in the job's bytes-written count. The next step down is a read-only root plus a tmpfs overlay, or
+a rootfs initrd over HTTP.
+
+## Measuring
+
+Each job snapshots `/proc/diskstats` and, for eMMC, `/sys/block/<dev>/device/{life_time,pre_eol_info}` before
+and after on the same boot, and stores `bytes_written:<partition>` per job. The harness also reads
+`/proc/diskstats` on every poll, so a runaway writer is stopped mid-job, not after. `wear_report` (MCP) and the
+dashboard show budget, life fields, written and charged bytes per job.
+
+### Numbers
+
+Measured on real jobs:
+
+| Job | Board | Device | Bytes written | Budget | Notes |
+|---|---|---|---|---|---|
+| (pending first lab jobs) | | | | | |

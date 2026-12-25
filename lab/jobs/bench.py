@@ -1,0 +1,43 @@
+"""bench: interleaved base/candidate rounds (ABBA) of the board's metric suites, noise-aware verdicts."""
+import os
+from . import builds
+from .base import Job, JobFailed
+from .. import compare, inventory
+from ..plugins.suites import parse_bench
+
+
+class Bench(Job):
+    kind = "bench"
+
+    def suites(self):
+        want = self.params.get("suites")
+        s = [x for x in inventory.suites_of(self.b, "metrics") if not want or x[0] in want]
+        if not s:
+            raise JobFailed(f"{self.b['name']} has no metric suites")
+        return s
+
+    def resolve(self):
+        self.builds = builds.resolve_userspace(self)
+
+    def execute(self):
+        suites = self.suites()
+        self.wait_enrolled()
+        self.check_rig(suites)
+        self.prepare()
+        builds.push(self, self.builds)
+        self.bp.release_gpu(self)
+        self.phase("run-bench")
+        env = {"KITS": "base cand", "ROUNDS": self.params.get("rounds", 6), "SECS": self.params.get("secs", 5),
+               "PARTS": " ".join(s.part for _, s in suites)}
+        for _, s in suites:
+            env.update(s.env(self, ["base", "cand"]))
+        rc = self.run_detached("bench.sh", env, self.max_secs(4))
+        self.collect()
+        lower = {m for _, s in suites for m in s.lower_better}
+        metrics = compare.metrics(parse_bench(os.path.join(self.dir, "out")), lower,
+                                  self.params.get("min_pct", 2.0), self.params.get("k", 3.0))
+        reg = [m for m, v in metrics.items() if v["verdict"] == "regression"]
+        self.result = {"rc": rc, "metrics": metrics, "regressions": reg, "wear": self.wear,
+                       "builds": self.params.get("builds", {}),
+                       "verdict": "error" if rc != 0 or not metrics else ("failure" if reg else "success")}
+        self.cleanup_board()

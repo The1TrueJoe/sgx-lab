@@ -1,0 +1,167 @@
+"""Test suites. Each runs a board-side script from lab/box in the job's tmpfs dir and parses what it left
+in out/ into one of three common shapes, which the core compares (lab/compare.py):
+
+  cases:   {"lists": {name: {"runs": {kit: {test: status}}, "reruns": {kit: [{test: status}, ...]}}}}
+  metrics: {"metrics": {name: {kit: [values]}}}, plus "lower_better": [names]
+  plain:   {"rc": n}
+
+A board enables suites in its inventory: suites: {<name>: {plugin: <name>, ...options}}.
+"""
+import csv
+import os
+from collections import defaultdict
+from . import Plugin, register
+
+
+def read_csv(path):
+    if not os.path.exists(path):
+        return {}
+    with open(path) as f:
+        return {r[0]: r[1] for r in csv.reader(f) if len(r) >= 2 and r[0] != "Test"}
+
+
+class Suite(Plugin):
+    shape = "plain"
+    script = None
+    extra_scripts = ()
+
+    def rig_check(self):
+        """Paths that must exist on the board."""
+        return list(self.conf.get("check", []))
+
+    def env(self, job, kits):
+        return {}
+
+    def parse(self, out, kits):
+        return {}
+
+
+class CaseSuite(Suite):
+    shape = "cases"
+
+    def lists(self, job):
+        return []
+
+    def dirname(self, lst, kit):
+        return f"{lst}-{kit}"
+
+    def parse(self, out, kits, lists=()):
+        res = {}
+        for lst in lists:
+            res[lst] = {"runs": {k: read_csv(f"{out}/{self.dirname(lst, k)}/results.csv") for k in kits},
+                        "reruns": {k: [read_csv(f"{out}/{self.dirname(lst, k + '-r' + str(i))}/results.csv")
+                                       for i in (1, 2)] for k in kits}}
+        return {"lists": res}
+
+
+@register("suite", "deqp")
+class Deqp(CaseSuite):
+    """dEQP mustpass lists through deqp-runner. conf: root (dEQP dir with deqp-runner, deqp-<mod>,
+    mustpass/<mod>-main.txt), mods [gles2, gles3], jobs, timeout."""
+    script = "deqp.sh"
+
+    def rig_check(self):
+        r = self.conf["root"]
+        return super().rig_check() or [f"{r}/deqp-runner"] + [f"{r}/deqp-{m}" for m in self.conf.get("mods", ["gles2", "gles3"])]
+
+    def mods(self, job):
+        return job.params.get("mods") or self.conf.get("mods", ["gles2", "gles3"])
+
+    def env(self, job, kits):
+        p = job.params
+        return {"KITS": " ".join(kits), "MODS": " ".join(self.mods(job)), "FILTER": p.get("filter", "."),
+                "JOBS": p.get("jobs", self.conf.get("jobs", 3)), "DEQP": self.conf["root"],
+                "TIMEOUT": p.get("timeout", self.conf.get("timeout", 60)), "RERUN_MAX": p.get("rerun_max", 500)}
+
+    def parse(self, out, kits, job=None):
+        res = super().parse(out, kits, self.mods(job) if job else ["gles2", "gles3"])
+        res["lists"] = {f"dEQP-{k.upper()}": v for k, v in res["lists"].items()}
+        return res
+
+
+@register("suite", "piglit")
+class Piglit(CaseSuite):
+    """piglit through piglit-runner. conf: root (piglit dir with piglit-runner), profile (gpu)."""
+    script = "piglit.sh"
+
+    def rig_check(self):
+        return super().rig_check() or [f"{self.conf['root']}/piglit-runner"]
+
+    def env(self, job, kits):
+        p = job.params
+        return {"KITS": " ".join(kits), "PROFILE": p.get("profile", self.conf.get("profile", "gpu")),
+                "FILTER": p.get("filter", "."), "JOBS": p.get("jobs", self.conf.get("jobs", 3)),
+                "PIGLIT": self.conf["root"], "TIMEOUT": p.get("timeout", 60), "RERUN_MAX": p.get("rerun_max", 200)}
+
+    def dirname(self, lst, kit):
+        return f"piglit-{kit}"
+
+    def parse(self, out, kits, job=None):
+        return super().parse(out, kits, ["piglit"])
+
+
+class MetricSuite(Suite):
+    """Perf suites share bench.sh, so all metrics of one job come from the same interleaved rounds."""
+    shape = "metrics"
+    script = "bench.sh"
+    part = None
+    lower_better = ()
+
+    def env(self, job, kits):
+        return {}
+
+
+@register("suite", "sgx-bench")
+class SgxBench(MetricSuite):
+    """The kit's own test programs (tests/sgx_perfmicro, sgx_es2gears, sgx_bigscene)."""
+    part = "sgx-bench"
+    lower_better = ("bigscene-ms",)
+
+
+@register("suite", "glmark2")
+class Glmark2(MetricSuite):
+    """glmark2 installed on the board. conf: bin (glmark2-es2-drm), args."""
+    part = "glmark2"
+
+    def env(self, job, kits):
+        e = {"GLMARK": self.conf.get("bin", "glmark2-es2-drm")}
+        if self.conf.get("args"):
+            e["GLMARK_ARGS"] = self.conf["args"]
+        return e
+
+
+@register("suite", "app-fps")
+class AppFps(MetricSuite):
+    """App FPS: scripts the maintainer stages in apps/ (each prints "fps <n>"). conf: apps [names]."""
+    part = "app-fps"
+
+    def env(self, job, kits):
+        return {"APPS": " ".join(job.params.get("apps") or self.conf.get("apps", []))}
+
+
+def parse_bench(out):
+    data = defaultdict(lambda: defaultdict(list))
+    p = os.path.join(out, "bench.txt")
+    if os.path.exists(p):
+        for line in open(p):
+            f = line.split()
+            if len(f) == 4:
+                try:
+                    data[f[2]][f[1]].append(float(f[3]))
+                except ValueError:
+                    pass
+    return {m: dict(v) for m, v in data.items()}
+
+
+@register("suite", "smoke")
+class Smoke(Suite):
+    """Module load/unload cycles with dmesg checks. conf: cycles."""
+    script = "smoke.sh"
+
+    def env(self, job, kits):
+        return {"CYCLES": job.params.get("cycles", self.conf.get("cycles", 5))}
+
+
+@register("suite", "custom")
+class Custom(Suite):
+    """A maintainer's script (MCP/CLI only, never from a PR)."""

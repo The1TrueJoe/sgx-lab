@@ -1,0 +1,5 @@
+# Power plugs. A plug is switched only when it is listed here with may_cycle: true and powers: <board>.
+# List plugs that must never be switched too, so nobody adds them by mistake.
+plugs:
+  plug-c: {powers: ce4100-a, may_cycle: true, subnet: 198.51.100.0/24}
+  plug-d: {powers: network gear, may_cycle: false, note: "never switch"}

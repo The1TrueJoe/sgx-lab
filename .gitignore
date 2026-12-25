@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+/jobs/
+/state/
+/cache/
+/secrets/
+/inventory/local/
+*.zip

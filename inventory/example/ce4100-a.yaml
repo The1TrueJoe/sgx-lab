@@ -1,0 +1,22 @@
+# A Logitech Revue (Intel CE4100, SGX535). The vendor firmware verifies its kernel, so the test kernel and
+# initramfs run from RAM; NAND is never written. Remote power through a smart plug.
+name: ce4100-a
+core: sgx535
+soc: CE4100
+public_name: a CE4100 board
+
+discovery: {plugin: mac-sweep, mac: "02:00:00:00:00:03", subnet: 192.0.2.0/24}
+transport: {plugin: ssh, user: root}
+power: {plugin: kasa-hs1xx, alias: plug-c, subnet: 198.51.100.0/24}
+board: {plugin: ce4100-ramboot, flash_budget_bytes: 0}
+
+sources:
+  kernel: {plugin: github-actions, repo: The1TrueJoe/revue-ce4100, workflow: build.yml, artifact: revue-ce4100}
+
+storage: {device: nand, never_write: [nand]}
+policy:
+  auto_power_cycle: true
+  unattended_reboot: true
+  unattended_ramboot: true
+  power_off_secs: 12
+  max_job_hours: 4
