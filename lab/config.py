@@ -24,6 +24,8 @@ DEFAULTS = {
     "allow_authors": [],
     "maintainers": [],
     "approve_label": "lab: approve",
+    "rerun_label": "lab: rerun",     # a maintainer's: run the PR head's finished lab jobs again
+    "wait_box_hours": 8,             # a job no board took in this time ends as error
     "live_cores": [],            # cores whose PR labels the lab acts on (none until proven end to end)
     "reporter": "dry-run",       # github-status once a token is stored
     "github_token_expires": None,  # "YYYY-MM-DD": fallback until GitHub's own expiry header has been seen

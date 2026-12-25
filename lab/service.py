@@ -3,6 +3,7 @@ import json
 import threading
 import time
 import traceback
+from .config import CFG
 from . import db, httpd, inventory, leases
 from .plugins import sources
 from .plugins.reporters import reporter
@@ -57,6 +58,9 @@ def _resolve(row):
     try:
         some = _candidates(row)[0]
         _obj(row, some).resolve()
+        p = json.loads(db.one("SELECT params FROM jobs WHERE id=?", jid)["params"])
+        p["waiting_since"] = time.time()
+        db.conn().execute("UPDATE jobs SET params=? WHERE id=?", (json.dumps(p), jid))
         set_status(jid, "waiting-box", phase="waiting for a board")
     except sources.NotReady as e:
         p = json.loads(db.one("SELECT params FROM jobs WHERE id=?", jid)["params"])
@@ -141,6 +145,11 @@ def tick():
             continue
         if row["status"] == "waiting-box" and jid not in _threads:
             mine = db.one("SELECT * FROM leases WHERE job_id=?", jid)
+            ws = json.loads(row["params"] or "{}").get("waiting_since", now)
+            if not mine and now - ws > CFG.get("wait_box_hours", 8) * 3600:
+                # a status never stays pending for ever: give up, a maintainer re-runs it (lab: rerun)
+                finish(jid, "error", error=f"no board free for {CFG.get('wait_box_hours', 8)} h ({row['phase']})")
+                continue
             cands = [inventory.box(mine["box"])] if mine else _candidates(row)
             held = []
             for b in cands:

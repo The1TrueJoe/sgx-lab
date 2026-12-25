@@ -3,8 +3,9 @@
   gate: <core>         -> gate on a <core> board
   bench: <core>        -> bench (lab/<core>-perf)
   smoke: <core>        -> smoke (lab/<core>-smoke)
-  <approve_label>      -> a maintainer's go-ahead for a fork PR from an author outside allow_authors;
+  <approve_label>      -> a maintainer's go-ahead for a fork PR whose job label a bot applied;
                           the lab removes it after queueing, so it approves one head only.
+  <rerun_label>        -> a maintainer's: run the head's finished jobs again (after an error); removed at once.
 PR code never runs on the lab host: jobs fetch CI artifacts (data) and run them on the boards."""
 import re
 import time
@@ -67,6 +68,17 @@ def poll_once(gh, rep=None):
         if not jobs:
             continue
         sha, n = pr["head"]["sha"], pr["number"]
+        rerun = CFG.get("rerun_label", "lab: rerun")
+        if rerun in labels:
+            who = label_approver(gh, repo, n, rerun)
+            if who:
+                for typ, core in jobs:
+                    v = db.gh_get(f"{n}:{sha}:{typ}:{core}")
+                    j = v and v.get("job") and db.one("SELECT status FROM jobs WHERE id=?", v["job"])
+                    if v and not (j and j["status"] in ("queued", "resolving", "waiting-box", "running", "cancelling")):
+                        db.conn().execute("DELETE FROM gh WHERE key=?", (f"{n}:{sha}:{typ}:{core}",))
+                        db.event(f"PR #{n} {sha[:8]}: {typ} {core} re-run asked by {who}")
+            gh.remove_label(repo, n, rerun)
         ok, why = trusted(pr, repo)
         approver, by = None, {}
         if not ok:

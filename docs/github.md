@@ -48,6 +48,13 @@ Each job is keyed on (PR, head commit, job type, core): a label removed and adde
 bot, never runs the same head twice. The poller never reads commit statuses: a `pending` lab/* status that a CI workflow posts
 (so the requirement shows before the lab runs) never counts as queued; only the lab's own job records do.
 
+## When a run fails or gets stuck
+
+A status never stays `pending` for good: a job that fails, runs past its board's `max_job_hours`, finds no free
+board within `wait_box_hours` (default 8), or is cut off by a lab restart posts `error`. A maintainer re-runs
+the head's finished jobs by adding `lab: rerun` (a person with write access; the lab removes it at once). A new
+push runs again by itself.
+
 Do not register the lab host as a self-hosted runner for a public repository.
 
 ## Rate

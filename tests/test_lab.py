@@ -286,6 +286,44 @@ class T(unittest.TestCase):
         finally:
             CFG["live_cores"], CFG["allow_authors"] = [], []
 
+    def test_rerun_label(self):
+        """A maintainer's lab: rerun queues the head's finished jobs again; a bot's does nothing."""
+        from lab import poller
+        from lab.config import CFG
+        from lab.plugins.reporters import NoReporter
+        CFG["live_cores"] = ["sgx545"]
+        head = "f" * 40
+        pr = {"number": 99, "user": {"login": "x"}, "labels": [{"name": "gate: sgx545"}],
+              "head": {"sha": head, "repo": {"full_name": CFG["repo"]}}, "base": {"ref": "dev"}}
+        actor, removed = {"login": "github-actions[bot]", "type": "Bot"}, []
+
+        class GH:
+            def get(self, path):
+                if "/events" in path:
+                    return [{"event": "labeled", "label": {"name": "lab: rerun"}, "actor": actor}]
+                return [pr]
+
+            def permission(self, repo, user):
+                return "write"
+
+            def remove_label(self, repo, n, label):
+                removed.append(label)
+                pr["labels"] = [l for l in pr["labels"] if l["name"] != label]
+        try:
+            poller.poll_once(GH(), NoReporter({}))
+            (j1,) = db.q("SELECT id FROM jobs WHERE pr=99")
+            db.conn().execute("UPDATE jobs SET status='error' WHERE id=?", (j1["id"],))
+            pr["labels"].append({"name": "lab: rerun"})
+            poller.poll_once(GH(), NoReporter({}))            # a bot's rerun: removed, nothing queued
+            self.assertEqual(len(db.q("SELECT id FROM jobs WHERE pr=99")), 1)
+            actor = {"login": "maint", "type": "User"}
+            pr["labels"].append({"name": "lab: rerun"})
+            poller.poll_once(GH(), NoReporter({}))
+            self.assertEqual(len(db.q("SELECT id FROM jobs WHERE pr=99")), 2)
+            self.assertEqual(removed, ["lab: rerun", "lab: rerun"])
+        finally:
+            CFG["live_cores"] = []
+
     def test_poller_ignores_existing_statuses(self):
         """A pending lab/* status posted by someone else (a CI workflow) never counts as queued: the poller
         keys only on its own records of (PR, head, job type, core), and never reads statuses at all."""
