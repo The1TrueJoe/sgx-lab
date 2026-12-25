@@ -62,6 +62,7 @@ Measured on real jobs:
 | Job | Board | Device | Bytes written | Budget | Notes |
 |---|---|---|---|---|---|
 | perf bench, 6 metrics x 6 interleaved rounds, 11 m 21 s | CE5300 board | eMMC | 737,280 raw; ~0 net | 64 MiB | the idle rate predicts ~740 KB for that time |
+| userspace gate, 96 dEQP cases, rig bound `noatime`, 1 m 50 s | CE5300 board | eMMC | 57,344 raw; ~9,000 net | 64 MiB | the first job with the bind; cleanup left no mount behind |
 | userspace gate, 96 dEQP + 293 piglit cases, 2 m 12 s | CE5300 board | eMMC | 339,968 raw; ~254,000 net | 64 MiB | the net is atime updates: piglit read 92 binaries for the first time in a day (`relatime`), and the timeline put the jump in the piglit step |
 | userspace gate, 23 dEQP cases on two kits, 50 s | CE5300 board | eMMC | 3,796,992 raw | 64 MiB | atime updates: 1,113 files in the piglit tree got their atime in the minute the piglit step ran, and the 17 writes averaged 223 KB, which is journal commits, not file data. The rig's `noatime` bind is the fix |
 | userspace gate, dEQP GLES2 + GLES3 on two kits, 2 h 56 m | CE5300 board | eMMC | 11,149,312 raw; ~0 net | 64 MiB | the board's services wrote 3.9 MB/h idle (324 KB in 5 min), about 11.4 MB over the job: the job's own writes are within that noise |
