@@ -62,6 +62,7 @@ Measured on real jobs:
 | Job | Board | Device | Bytes written | Budget | Notes |
 |---|---|---|---|---|---|
 | perf bench, 6 metrics x 6 interleaved rounds, 11 m 21 s | CE5300 board | eMMC | 737,280 raw; ~0 net | 64 MiB | the idle rate predicts ~740 KB for that time |
+| desktop-GL piglit gate (`piglit-gl`), 18 GL 3.0/3.1 groups, 3726 cases on two kits, 25 m 30 s | CE5300 board | eMMC | 0 raw | 64 MiB | the 60 s idle sample right after another session's run read 5.3 KB/s; the job itself wrote nothing |
 | desktop-GL piglit gate (`piglit-gl`), 62 cases, Xorg in a chroot, 2 m 34 s | CE5300 board | eMMC | 0 raw | 64 MiB | kits, Xorg logs, keymaps and the shader cache in tmpfs, the chroot bound `noatime` |
 | userspace gate, 96 dEQP cases, rig bound `noatime`, 1 m 50 s | CE5300 board | eMMC | 57,344 raw; ~9,000 net | 64 MiB | the first job with the bind; cleanup left no mount behind |
 | userspace gate, 96 dEQP + 293 piglit cases, 2 m 12 s | CE5300 board | eMMC | 339,968 raw; ~254,000 net | 64 MiB | the net is atime updates: piglit read 92 binaries for the first time in a day (`relatime`), and the timeline put the jump in the piglit step |
