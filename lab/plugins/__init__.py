@@ -9,10 +9,12 @@ import glob
 import importlib
 import importlib.util
 import os
+import threading
 
 KINDS = ("discovery", "transport", "power", "board", "source", "suite", "reporter")
 _REG = {k: {} for k in KINDS}
 _loaded = False
+_load_lock = threading.Lock()
 
 
 def register(kind, name):
@@ -27,10 +29,17 @@ def register(kind, name):
 
 
 def load_all():
+    # Jobs resolve in threads: the flag goes up only once the registry is full.
     global _loaded
     if _loaded:
         return
-    _loaded = True
+    with _load_lock:
+        if not _loaded:
+            _load()
+            _loaded = True
+
+
+def _load():
     for m in ("discovery", "transport", "power", "boards", "sources", "suites", "reporters"):
         importlib.import_module(f"{__name__}.{m}")
     from ..config import CFG

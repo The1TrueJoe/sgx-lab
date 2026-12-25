@@ -366,6 +366,31 @@ class T(unittest.TestCase):
         self.assertIn("2 board services stopped", md)
         self.assertNotIn("x", md.split("Quiet board:")[1].replace("services", ""))
 
+    def test_plugins_load_once_across_threads(self):
+        import threading
+        import time as _time
+        from lab import plugins as P
+        calls, seen = [], []
+        real = P._load
+
+        def slow():
+            calls.append(1)
+            _time.sleep(0.2)
+            calls.append(2)
+
+        def look():
+            P.load_all()
+            seen.append(len(calls))
+        P._loaded, P._load = False, slow
+        try:
+            ts = [threading.Thread(target=look) for _ in range(6)]
+            [t.start() for t in ts]
+            [t.join() for t in ts]
+        finally:
+            P._load, P._loaded = real, True
+        self.assertEqual(calls, [1, 2])
+        self.assertEqual(seen, [2] * 6)
+
     def test_rig_dirs_bind_outermost(self):
         from lab.jobs.base import outer_dirs
         from lab.plugins.suites import Deqp, Piglit
