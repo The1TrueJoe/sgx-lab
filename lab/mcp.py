@@ -68,8 +68,8 @@ def queue_job(type, core=None, box=None, pr=None, cand_sha=None, cand_run=None, 
         prj = GH().get(f"/repos/{CFG['repo']}/pulls/{pr}")
         p["cand_sha"] = sha = prj["head"]["sha"]
         p["base_branch"] = prj["base"]["ref"]
-    if p.get("post_status") and (sha or cand_sha):
-        sha = sha or cand_sha
+    if p.get("post_status") and (sha or p.get("cand_sha")):
+        sha = sha or p["cand_sha"]
         from .report import context
         ctx = context(type, core or inventory.box(box)["core"])
     return {"job": service.queue(type, core=core, box=box, params=p, requester=requester, pr=pr, sha=sha, context=ctx)}
