@@ -94,6 +94,9 @@ def bridge_sync(mac_state):
         db.conn().execute("INSERT INTO boxes(name, legacy_owner, legacy_seen) VALUES (?,?,?) "
                           "ON CONFLICT(name) DO UPDATE SET legacy_owner=excluded.legacy_owner, "
                           "legacy_seen=excluded.legacy_seen", (boxname, legacy, now))
+        if legacy:
+            # last time a session outside the lab was using the board: the idle sample checks it
+            db.conn().execute("UPDATE boxes SET legacy_busy=? WHERE name=?", (now, boxname))
         with db.tx() as c:
             cur = c.execute("SELECT * FROM leases WHERE box=?", (boxname,)).fetchone()
             cur = dict(cur) if cur else None

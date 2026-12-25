@@ -295,6 +295,32 @@ class T(unittest.TestCase):
                 if name != "env":
                     self.assertIn(f"{j.bdir}/{name}", j.box.files)
 
+    def test_idle_rate_two_samples(self):
+        import time as _time
+        from unittest import mock
+        from lab.jobs.base import Job
+
+        def job(name, reads):
+            j = Job.__new__(Job)
+            it = iter(reads)
+            j.box = type("B", (), {"out": lambda self, cmd, **k: next(it)})()
+            j.b, j.dev, j.id, j.wear = {"name": name, "idle_sample_secs": 60}, "mmcblk0", 999, {}
+            j.log = lambda *a, **k: None
+            return j
+        with mock.patch("lab.jobs.base.time.sleep"):
+            j = job("idle-quiet", ["1000\n9000.5\n", "1600\n", "1630\n"])
+            j.idle_rate()
+            self.assertEqual(j.wear["idle_samples_bps"], [10240.0, 512.0])
+            self.assertEqual(j.wear["idle_bps"], 512.0)
+            self.assertNotIn("idle_note", j.wear)
+            db.conn().execute("INSERT INTO boxes(name, legacy_busy) VALUES (?,?)", ("idle-busy", _time.time() - 60))
+            j = job("idle-busy", ["1000\n9000\n", "1000\n", "1000\n"])
+            j.idle_rate()
+            self.assertIn("no net estimate", j.wear["idle_note"])
+            j = job("idle-boot", ["1000\n100\n", "1000\n", "1000\n"])
+            j.idle_rate()
+            self.assertIn("idle_note", j.wear)
+
     def test_rig_dirs_bind_outermost(self):
         from lab.jobs.base import outer_dirs
         from lab.plugins.suites import Deqp, Piglit

@@ -141,17 +141,41 @@ class Job:
                 res[name] = {"bytes_written": (w1 - w0) * 512, "writes": n1 - n0}
         return res
 
+    def last_busy(self):
+        """When the board last finished other work: a lab job, or a session holding its legacy lock."""
+        r = db.one("SELECT MAX(finished) AS t FROM jobs WHERE box=? AND id!=?", self.b["name"], self.id)
+        x = db.one("SELECT legacy_busy AS t FROM boxes WHERE name=?", self.b["name"])
+        return max([v["t"] for v in (r, x) if v and v["t"]] or [0])
+
     def idle_rate(self):
-        """The board's own write rate before the job starts (its services write too). Budgets stay on raw bytes."""
+        """The board's own write rate before the job starts (its services write too). Budgets stay on raw bytes.
+        Two half-length samples, keep the lower; a board busy or booted within idle_quiet_secs gets no net
+        estimate, since the tail of that work would be charged to the board's idle rate."""
         secs = int(self.b.get("idle_sample_secs", 60))
         if not self.dev or secs <= 0:
             return
-        cmd = f"awk '$3 == \"{self.dev}\" {{ print $10 }}' /proc/diskstats"
-        a = int(self.box.out(cmd, timeout=30).strip() or 0)
-        time.sleep(secs)
-        b = int(self.box.out(cmd, timeout=30).strip() or 0)
-        self.wear["idle_bps"] = round((b - a) * 512 / secs, 1)
-        self.log(f"board idle write rate on {self.dev}: {self.wear['idle_bps']} B/s over {secs} s")
+        half = max(1, secs // 2)
+        cmd = f"awk '$3 == \"{self.dev}\" {{ print $10 }}' /proc/diskstats; cut -d' ' -f1 /proc/uptime"
+
+        def read():
+            v = (self.box.out(cmd, timeout=30).split() + ["0", "0"])[:2]
+            return int(v[0] or 0), float(v[1] or 0)
+        a, up = read()
+        time.sleep(half)
+        b, _ = read()
+        time.sleep(half)
+        c, _ = read()
+        rates = [round((b - a) * 512 / half, 1), round((c - b) * 512 / half, 1)]
+        self.wear["idle_samples_bps"] = rates
+        self.wear["idle_bps"] = min(rates)
+        quiet = int(self.b.get("idle_quiet_secs", 300))
+        since = min(time.time() - self.last_busy(), up)
+        if since < quiet:
+            self.wear["idle_note"] = (f"board busy or booted {int(since)} s before the sample "
+                                      f"(under {quiet} s): no net estimate")
+        self.log(f"board idle write rate on {self.dev}: {self.wear['idle_bps']} B/s "
+                 f"(samples {rates[0]} and {rates[1]} B/s over {half} s each)"
+                 + (f"; {self.wear['idle_note']}" if "idle_note" in self.wear else ""))
 
     def oopses(self):
         return int(self.box.out(f"dmesg | grep -ciE '{OOPS_RE}' || true", timeout=60).strip() or 0)
@@ -294,12 +318,14 @@ class Job:
         if s1.get("extra"):
             db.wear(self.b["name"], "emmc_life", s1["extra"], self.id)
         total = self.wear.get(key, {}).get(self.dev, {}).get("bytes_written")
-        if total is not None and "idle_bps" in self.wear:
+        if total is not None and "idle_bps" in self.wear and "idle_note" not in self.wear:
             bg = int(self.wear["idle_bps"] * (s1["t"] - self.s0["t"]))
             self.wear[key + "_background_est"] = bg
             self.wear[key + "_net_est"] = max(0, total - bg)
             db.wear(self.b["name"], f"net_est:{self.dev}", max(0, total - bg), self.id)
             self.log(f"wrote {total} B on {self.dev}; the board's idle rate accounts for ~{bg} B")
+        elif total is not None:
+            self.log(f"wrote {total} B on {self.dev}")
         if total is not None and total + self.charged > self.budget:
             raise FlashBudget(f"{total} B written during the job passes the {self.budget} B budget")
 

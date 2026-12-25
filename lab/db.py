@@ -41,10 +41,11 @@ def conn():
         c.execute("PRAGMA journal_mode=WAL")
         c.execute("PRAGMA busy_timeout=30000")
         c.executescript(SCHEMA)
-        try:
-            c.execute("ALTER TABLE boxes ADD COLUMN enrolled INTEGER DEFAULT 0")
-        except sqlite3.OperationalError:
-            pass
+        for col in ("enrolled INTEGER DEFAULT 0", "legacy_busy REAL"):
+            try:
+                c.execute(f"ALTER TABLE boxes ADD COLUMN {col}")
+            except sqlite3.OperationalError:
+                pass
         _local.c = c
     return c
 

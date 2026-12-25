@@ -19,7 +19,8 @@ The inventory is site data and stays out of this repo. The lab reads one YAML fi
 | `sources` | for gate/bench | `{userspace: {...}, kernel: {...}}`, plus roles that suites name with `source:` |
 | `suites` | for jobs | `{<suite>: {options}}`; the key is the plugin name unless `plugin:` is given. A suite's `root`, `folder` and `libs` are bound `noatime` for each job; `rig_dirs: [...]` lists other dirs instead |
 | `storage` | no | `device` (whose writes are counted, e.g. `mmcblk0`), `never_write` (documentation for people) |
-| `idle_sample_secs` | no | seconds the lab samples the device's write rate before a job starts (default 60; 0 skips) |
+| `idle_sample_secs` | no | seconds the lab samples the device's write rate before a job starts, as two halves keeping the lower (default 60; 0 skips) |
+| `idle_quiet_secs` | no | a board busy or booted this recently before the sample gets no net estimate (default 300) |
 | `policy` | no | `auto_power_cycle`, `unattended_reboot`, `unattended_ramboot` (all default false), `max_job_hours`, `power_off_secs` |
 | `legacy_lock` | no | the board's lock name in an existing mkdir-lock scheme ([operations.md](operations.md)) |
 | `hazards` | no | free text shown in `box_status` |

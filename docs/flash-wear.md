@@ -50,8 +50,12 @@ dashboard show budget, life fields, written and charged bytes per job.
 
 The counter covers the whole device, and boards run their own services, which write too. So before a job
 starts the lab samples the device's idle write rate (`idle_sample_secs`, default 60) and records
-`net_est:<device>`, the bytes written minus that rate times the job's length. The flash budget still applies
-to the raw count, so the estimate can only make the lab more cautious, never less.
+`net_est:<device>`, the bytes written minus that rate times the job's length. The sample is two halves and
+the lower one counts, so a single flush does not inflate it. If the board finished a lab job, was held by a
+session through its legacy lock, or booted within `idle_quiet_secs` (default 300) of the sample, the tail of
+that work would pass for idle writes: the job then records `idle_note` and no net estimate, only the raw
+count. The flash budget still applies to the raw count, so the estimate can only make the lab more cautious,
+never less.
 Each poll also appends `time,bytes` to `wear-timeline.csv` in the job dir, which shows whether writes came
 in a burst (often a service flushing) or steadily with the job.
 
