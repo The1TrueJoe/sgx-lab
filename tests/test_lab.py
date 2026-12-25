@@ -280,8 +280,12 @@ class T(unittest.TestCase):
         j.idle_rate = lambda: None
         j.snapshot = lambda tag: {}
         j.wait = lambda secs: 0
+        j.rig = ["/root/rig"]
         j.prepare()
         j.run_detached("bench.sh", {"X": 1}, 60)
+        j.cleanup_board()
+        self.assertTrue(any("rig.sh on /tmp/sgxlab/9 /root/rig" in c for c in j.box.cmds), j.box.cmds)
+        self.assertTrue(any("rig.sh off" in c for c in j.box.cmds), j.box.cmds)
         self.assertTrue(all(f.startswith(j.bdir + "/") for f in j.box.files), j.box.files)
         for cmd in j.box.cmds:
             for path in re.findall(r"sh (/\S+)", cmd):
@@ -290,6 +294,14 @@ class T(unittest.TestCase):
             for name in re.findall(r'\. "\$D/([\w.]+)"', f.read()):
                 if name != "env":
                     self.assertIn(f"{j.bdir}/{name}", j.box.files)
+
+    def test_rig_dirs_bind_outermost(self):
+        from lab.jobs.base import outer_dirs
+        from lab.plugins.suites import Deqp, Piglit
+        dirs = Deqp({"root": "/r/es3/deqp"}).rig_dirs() + \
+            Piglit({"root": "/r/es3/piglit", "folder": "/r/es3/piglit/piglit", "libs": "/r/lib/"}).rig_dirs()
+        self.assertEqual(outer_dirs(dirs), ["/r/es3/deqp", "/r/es3/piglit", "/r/lib"])
+        self.assertEqual(outer_dirs(["/r/es3", "/r/es3/deqp", "/r/es30"]), ["/r/es3", "/r/es30"])
 
     def test_gate_list_that_did_not_run_is_an_error(self):
         b = inventory.box("ce5300-a")

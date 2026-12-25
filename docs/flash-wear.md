@@ -15,9 +15,11 @@ records how many bytes it wrote to the board's flash device, against a budget th
 | Test kernel modules | the job tmpfs |
 | Test rig (deqp-runner, dEQP binaries, mustpass, piglit) | installed once, read only; jobs never rewrite it |
 
-Reading the rig still costs a little: with `relatime` the first read of a file in 24 hours updates its atime,
-which is an inode write. That is a few hundred KB for a suite's first run of the day. A `noatime` bind mount
-of the rig for the job's length would remove it.
+Reading the rig would still write: with `relatime` the first read of a file in 24 hours updates its atime,
+an inode write that ext4 journals. A walk over the piglit tree touched 1,113 files and wrote 3.8 MB that way.
+So `lab/box/rig.sh` binds each suite's rig dirs (`root`, `folder`, `libs`, or `rig_dirs`) over themselves
+with `noatime` for the job and unbinds them at cleanup. It skips a dir that is already on tmpfs or `noatime`,
+or that has mounts below it, and logs what it did.
 
 `lab/box/prep.sh` mounts a tmpfs at `/tmp/sgxlab` unless that path already is tmpfs or ramfs, and the job
 stops if the work dir is on anything else.
@@ -61,5 +63,5 @@ Measured on real jobs:
 |---|---|---|---|---|---|
 | perf bench, 6 metrics x 6 interleaved rounds, 11 m 21 s | CE5300 board | eMMC | 737,280 raw; ~0 net | 64 MiB | the idle rate predicts ~740 KB for that time |
 | userspace gate, 96 dEQP + 293 piglit cases, 2 m 12 s | CE5300 board | eMMC | 339,968 raw; ~254,000 net | 64 MiB | the net is atime updates: piglit read 92 binaries for the first time in a day (`relatime`), and the timeline put the jump in the piglit step |
-| userspace gate, 23 dEQP cases on two kits, 50 s | CE5300 board | eMMC | 3,796,992 raw | 64 MiB | far above the idle average (~54 KB for 50 s), not yet attributed: the board has no per-task I/O accounting; the timeline CSV is there to catch the next one |
+| userspace gate, 23 dEQP cases on two kits, 50 s | CE5300 board | eMMC | 3,796,992 raw | 64 MiB | atime updates: 1,113 files in the piglit tree got their atime in the minute the piglit step ran, and the 17 writes averaged 223 KB, which is journal commits, not file data. The rig's `noatime` bind is the fix |
 | userspace gate, dEQP GLES2 + GLES3 on two kits, 2 h 56 m | CE5300 board | eMMC | 11,149,312 raw; ~0 net | 64 MiB | the board's services wrote 3.9 MB/h idle (324 KB in 5 min), about 11.4 MB over the job: the job's own writes are within that noise |

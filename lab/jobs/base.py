@@ -70,6 +70,7 @@ class Job:
         self.dev = b["storage"].get("device")
         self.budget = self.bp.flash_budget_bytes
         self.charged = 0
+        self.rig = []
         self.dir = jobdir(self.id)
         self.bdir = f"/tmp/sgxlab/{self.id}"
         self.logf = open(os.path.join(self.dir, "lab.log"), "a", buffering=1)
@@ -177,14 +178,16 @@ class Job:
             p = self.box.run(f"sh -s {self.bdir}", input=f.read(), timeout=60)
         if p.returncode != 0:
             raise JobFailed(f"board tmpfs: {p.stdout.strip()} {p.stderr.strip()}")
-        for s in ("common.sh", "start.sh"):
+        for s in ("common.sh", "start.sh", "rig.sh"):
             self.box.push(os.path.join(BOXSCRIPTS, s), f"{self.bdir}/{s}")
         self.log(f"board work dir {self.bdir}: {p.stdout.strip()}; flash budget {self.budget} B")
+        self.quiet_rig()
         self.oops0 = self.oopses()
         self.idle_rate()
         self.s0 = self.snapshot("before")
 
     def check_rig(self, suites):
+        self.rig = outer_dirs(d for _, s in suites for d in s.rig_dirs())
         paths = [p for _, s in suites for p in s.rig_check()]
         if not paths:
             return
@@ -192,6 +195,14 @@ class Job:
                             "; do [ -e \"$f\" ] || echo \"$f\"; done; true").split()
         if miss:
             raise JobFailed(f"rig incomplete on the board: {' '.join(miss)}")
+
+    def quiet_rig(self):
+        """Bind the rig noatime for the job: a first read of the day otherwise writes atimes to flash."""
+        if not self.rig:
+            return
+        out = self.box.out(f"sh {self.bdir}/rig.sh on {self.bdir} " + " ".join(shlex.quote(d) for d in self.rig),
+                           timeout=60).strip()
+        self.log("rig: " + "; ".join(out.splitlines()))
 
     def write_env(self, env):
         text = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in env.items())
@@ -294,7 +305,7 @@ class Job:
 
     def cleanup_board(self):
         try:
-            self.box.run(f"rm -rf {self.bdir}; rmdir /tmp/sgxlab 2>/dev/null; grep -q ' /tmp/sgxlab ' /proc/mounts "
+            self.box.run(f"[ -f {self.bdir}/rig.sh ] && sh {self.bdir}/rig.sh off {self.bdir}; rm -rf {self.bdir}; rmdir /tmp/sgxlab 2>/dev/null; grep -q ' /tmp/sgxlab ' /proc/mounts "
                          f"&& [ -z \"$(ls /tmp/sgxlab)\" ] && umount /tmp/sgxlab; true", timeout=60, retries=2)
         except Exception as e:
             self.log(f"cleanup: {e}", "warn")
@@ -305,6 +316,12 @@ class Job:
 
     def execute(self):
         raise NotImplementedError
+
+
+def outer_dirs(dirs):
+    """Drop dirs inside another listed dir: one bind covers them."""
+    ds = sorted({d.rstrip("/") for d in dirs if d})
+    return [d for d in ds if not any(d != o and d.startswith(o + "/") for o in ds)]
 
 
 def wedge(job, why, cycle_ok=True):

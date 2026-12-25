@@ -29,6 +29,10 @@ class Suite(Plugin):
         """Paths that must exist on the board."""
         return list(self.conf.get("check", []))
 
+    def rig_dirs(self):
+        """Board dirs the suite reads; the job binds them noatime (lab/box/rig.sh)."""
+        return list(self.conf.get("rig_dirs") or [self.conf[k] for k in ("root", "folder", "libs") if self.conf.get(k)])
+
     def env(self, job, kits):
         return {}
 
