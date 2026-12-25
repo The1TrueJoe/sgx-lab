@@ -9,6 +9,7 @@ A board enables suites in its inventory: suites: {<name>: {plugin: <name>, ...op
 """
 import csv
 import os
+import re
 from collections import defaultdict
 from . import Plugin, register
 
@@ -130,18 +131,21 @@ class PiglitGL(CaseSuite):
 
     def env(self, job, kits):
         p, c = job.params, self.conf
-        bad = [f"{k}={v}" for k, v in (c.get("env") or {}).items() if any(ch.isspace() for ch in f"{k}{v}")]
-        if bad:
-            raise ValueError(f"piglit-gl env values may not hold spaces: {bad}")
+        env = dict(c.get("env") or {})
+        env.update(p.get("env") or {})
+        for k, v in env.items():
+            if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", str(k)) or re.search(r"[\s'\"$`\\;&|<>]", str(v)):
+                raise ValueError(f"piglit-gl env {k}={v!r}: names are A-Z0-9_, values have no spaces or shell characters")
+        include = p.get("include") or c.get("include", [])
         role = c.get("source", "userspace")
         return {"KITS": " ".join(kits), "KITDIR": "kit-" if role == "userspace" else f"kit-{role}-",
                 "ROOT": c["chroot"].rstrip("/"), "RUNNER": c["runner"], "PIGLIT_FOLDER": c["folder"],
                 "PIGLIT_LIBS": c.get("libs", ""), "PROFILE": p.get("profile", c.get("profile", "gpu")),
-                "INCLUDE": "\n".join(c.get("include", [])), "FILTER": p.get("filter", ""),
+                "INCLUDE": "\n".join(include), "FILTER": p.get("filter", ""),
                 "JOBS": p.get("jobs", c.get("jobs", 3)), "TIMEOUT": p.get("timeout", c.get("timeout", 120)),
                 "RERUN_MAX": p.get("rerun_max", 200), "PASS_MIN": c.get("pass_min", 120),
                 "DRM_DRIVER": c.get("drm_driver", ""), "CONNECTOR": c.get("connector", "HDMI-A-1"),
-                "EDID": c.get("edid", ""), "EXTRA_ENV": " ".join(f"{k}={v}" for k, v in (c.get("env") or {}).items())}
+                "EDID": c.get("edid", ""), "EXTRA_ENV": " ".join(f"{k}={v}" for k, v in env.items())}
 
     def dirname(self, lst, kit):
         return f"piglit-gl-{kit}"

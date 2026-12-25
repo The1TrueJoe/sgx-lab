@@ -514,6 +514,20 @@ class T(unittest.TestCase):
         self.assertIn("expired", token_expiry(now=t + 1)["warning"])
         db.conn().execute("DELETE FROM gh WHERE key='token-expires'")
 
+    def test_piglit_gl_job_env_include(self):
+        from lab.plugins.suites import PiglitGL
+        conf = {"chroot": "/r/", "runner": "/run", "folder": "/pf", "env": {"SGX_DEBUG": "hangabort"}, "include": ["^a@"]}
+        job = type("J", (), {"params": {}})()
+        e = PiglitGL(conf).env(job, ["base", "cand"])
+        self.assertEqual((e["EXTRA_ENV"], e["INCLUDE"]), ("SGX_DEBUG=hangabort", "^a@"))
+        job.params = {"env": {"SGX_DEBUG": "gs,hangabort", "MESA_GL_VERSION_OVERRIDE": "3.2"}, "include": ["^b@", "^c@"]}
+        e = PiglitGL(conf).env(job, ["base", "cand"])
+        self.assertEqual((e["EXTRA_ENV"], e["INCLUDE"]), ("SGX_DEBUG=gs,hangabort MESA_GL_VERSION_OVERRIDE=3.2", "^b@\n^c@"))
+        for bad in ({"X": "a b"}, {"x": "1"}, {"X": "$(id)"}, {"X": "a;b"}):
+            job.params = {"env": bad}
+            with self.assertRaises(ValueError):
+                PiglitGL(conf).env(job, [])
+
     def test_x_apps_and_ab_bench(self):
         from lab import mcp
         from lab.plugins.suites import XApps, app_script

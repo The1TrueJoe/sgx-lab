@@ -79,7 +79,7 @@ Shapes: `cases` (gates: per-list `{kit: {test: status}}` plus reruns), `metrics`
 |---|---|---|
 | `deqp` | cases | mustpass lists through deqp-runner; conf `root`, `mods` |
 | `piglit` | cases | piglit-runner on EGL surfaceless; conf `root`, `folder`, `libs`, `profile` |
-| `piglit-gl` | cases | desktop-GL piglit under Xorg/GLX (modesetting + glamor) in a chroot that holds piglit, Xorg and glvnd; the kit stays in the job tmpfs, bound into the chroot, and so do the chroot's keymap cache and the shader cache. conf `chroot`, `runner`, `folder`, `libs` (chroot paths), `source`, `drm_driver`, `connector`, `edid` (forces the connector on with no monitor; undone at the end), `include` (regexes), `env`, `pass_min` |
+| `piglit-gl` | cases | desktop-GL piglit under Xorg/GLX (modesetting + glamor) in a chroot that holds piglit, Xorg and glvnd; the kit stays in the job tmpfs, bound into the chroot, and so do the chroot's keymap cache and the shader cache. conf `chroot`, `runner`, `folder`, `libs` (chroot paths), `source`, `drm_driver`, `connector`, `edid` (forces the connector on with no monitor; undone at the end), `include` (regexes), `env`, `pass_min`. Job params `env` ({NAME: value}, no spaces or shell characters) and `include` replace/merge over the conf's for one job: e.g. `{"env": {"SGX_DEBUG": "gs,hangabort", "MESA_GL_VERSION_OVERRIDE": "3.2", "MESA_GLSL_VERSION_OVERRIDE": "150"}, "include": ["^spec@glsl-1\\.50@", "^spec@arb_geometry_shader4@"]}` |
 | `sgx-bench` | metrics | the kit's own perf programs |
 | `glmark2` | metrics | glmark2 on the board; conf `bin`, `args` |
 | `app-fps` | metrics | app scripts run on the board itself on the kit's libraries (`apps/<name>.sh`, each prints `fps <n>`). conf `apps` |
