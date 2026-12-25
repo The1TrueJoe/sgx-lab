@@ -1,7 +1,8 @@
 """Watch pull requests for lab labels by polling the REST API (no inbound webhooks).
 
-  needs: gate <core>   -> gate on a <core> board
-  perf                 -> bench on each core the PR needs a gate for (default_perf_core when none)
+  gate: <core>         -> gate on a <core> board
+  bench: <core>        -> bench (lab/<core>-perf)
+  smoke: <core>        -> smoke (lab/<core>-smoke)
   <approve_label>      -> a maintainer's go-ahead for a fork PR from an author outside allow_authors;
                           the lab removes it after queueing, so it approves one head only.
 PR code never runs on the lab host: jobs fetch CI artifacts (data) and run them on the boards."""
@@ -12,15 +13,12 @@ from . import db, report
 from .config import CFG
 from .github import GH, GitHubError
 
-GATE = re.compile(r"^needs:\s*gate\s+(sgx\d{3})$")
+LABEL = re.compile(r"^(gate|bench|smoke):\s*(sgx\d{3})$")
 
 
 def wanted(labels):
     """[(type, core)] the labels ask for."""
-    cores = [GATE.match(l).group(1) for l in labels if GATE.match(l)]
-    out = [("gate", c) for c in cores]
-    if "perf" in labels:
-        out += [("bench", c) for c in (cores or [CFG.get("default_perf_core", "sgx545")])]
+    out = [LABEL.match(l).groups() for l in labels if LABEL.match(l)]
     live = CFG.get("live_cores")
     return [(t, c) for t, c in out if live is None or c in live]
 
@@ -34,14 +32,20 @@ def trusted(pr, repo):
     return False, f"fork author {a}"
 
 
+def is_bot(actor):
+    return actor.get("type") == "Bot" or (actor.get("login") or "").endswith("[bot]")
+
+
 def label_approver(gh, repo, number, label):
-    """Who last applied `label`, if they have write access; else None."""
+    """Who last applied `label`, if a person with write access; else None. A label a bot applied (or
+    re-applied after a person) never approves fork code."""
     actor, page = None, 1
     while page <= 5:
         ev = gh.get(f"/repos/{repo}/issues/{number}/events?per_page=100&page={page}")
         for e in ev:
             if e.get("event") == "labeled" and e.get("label", {}).get("name") == label:
-                actor = e["actor"]["login"]
+                a = e.get("actor") or {}
+                actor = None if is_bot(a) else a.get("login")
         if len(ev) < 100:
             break
         page += 1

@@ -186,6 +186,35 @@ class T(unittest.TestCase):
         self.assertIn("SGX545 on a CE5300 board", body)
         self.assertNotIn("ce5300-a", body)
 
+    def test_labels(self):
+        from lab import poller
+        from lab.config import CFG
+        CFG["live_cores"] = ["sgx545", "sgx530"]
+        got = poller.wanted(["gate: sgx545", "bench: sgx545", "smoke: sgx530", "gate: sgx535", "gate: waived",
+                             "lab: approve", "area: mesa"])
+        self.assertEqual(got, [("gate", "sgx545"), ("bench", "sgx545"), ("smoke", "sgx530")])
+        CFG["live_cores"] = []
+        self.assertEqual(poller.wanted(["gate: sgx545"]), [])
+
+    def test_bot_label_never_approves(self):
+        from lab import poller
+
+        class GH:
+            def __init__(self, events):
+                self.events = events
+
+            def get(self, path):
+                return self.events
+
+            def permission(self, repo, user):
+                return "write"
+        lab_ = {"name": "lab: approve"}
+        human = {"event": "labeled", "label": lab_, "actor": {"login": "maint", "type": "User"}}
+        bot = {"event": "labeled", "label": lab_, "actor": {"login": "github-actions[bot]", "type": "Bot"}}
+        self.assertEqual(poller.label_approver(GH([human]), "r", 1, "lab: approve"), "maint")
+        self.assertIsNone(poller.label_approver(GH([bot]), "r", 1, "lab: approve"))
+        self.assertIsNone(poller.label_approver(GH([human, bot]), "r", 1, "lab: approve"))
+
     def test_queue_needs_capable_board(self):
         from lab import service
         with self.assertRaises(ValueError):

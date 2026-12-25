@@ -25,7 +25,6 @@ DEFAULTS = {
     "maintainers": [],
     "approve_label": "lab: approve",
     "live_cores": [],            # cores whose PR labels the lab acts on (none until proven end to end)
-    "default_perf_core": "sgx545",
     "reporter": "dry-run",       # github-status once a token is stored
     "bridge_legacy_locks": False,
     "private_words": [],         # never in public text (local board names, project names, hostnames)

@@ -7,9 +7,14 @@ needs no public address.
 
 | Label | Job | Status context |
 |---|---|---|
-| `needs: gate <core>` (e.g. `needs: gate sgx545`) | gate on a board with that core | `lab/<core>-gate` |
-| `perf` | bench on each core the PR has a gate label for (`default_perf_core` when none) | `lab/<core>-perf` |
+| `gate: <core>` (e.g. `gate: sgx545`) | gate on a board with that core | `lab/<core>-gate` |
+| `bench: <core>` | bench | `lab/<core>-perf` |
+| `smoke: <core>` | smoke | `lab/<core>-smoke` |
 | `lab: approve` (`approve_label`) | a maintainer's go-ahead for a fork PR (below) | |
+
+Labels can come from a person or from a workflow (a bot that adds `gate: <core>` when a change can affect
+that core); the trust rule below is the same either way. Other labels, such as a maintainer's waiver, are
+ignored.
 
 The lab acts only on cores in `live_cores`; a core is added once it has run end to end on its board.
 One job per head commit, job type and core; a new push cancels jobs still queued for the old head. Jobs can
@@ -31,8 +36,13 @@ A PR's artifacts run on the boards (never on the lab host). The lab queues a lab
 
 - its author is in `maintainers` or `allow_authors`, or
 - its branch is in the repository itself (only collaborators can push there), or
-- for any other PR: someone with write, maintain or admin permission applied `lab: approve` (read from the
-  issue's events). The lab removes that label after queueing, so an approval covers one head commit.
+- for any other PR: a person with write, maintain or admin permission applied `lab: approve` (read from the
+  issue's events; if a bot applied it last, it does not count). A `gate:`, `bench:` or `smoke:` label alone,
+  whoever added it, never runs fork code. The lab removes `lab: approve` after queueing, so an approval covers
+  one head commit.
+
+Each job is keyed on (PR, head commit, job type, core): a label removed and added again, by a person or a
+bot, never runs the same head twice.
 
 Do not register the lab host as a self-hosted runner for a public repository.
 
