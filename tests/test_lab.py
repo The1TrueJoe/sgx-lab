@@ -215,6 +215,40 @@ class T(unittest.TestCase):
         self.assertIsNone(poller.label_approver(GH([bot]), "r", 1, "lab: approve"))
         self.assertIsNone(poller.label_approver(GH([human, bot]), "r", 1, "lab: approve"))
 
+    def test_fork_pr_bot_job_label_waits(self):
+        """CI labels fork PRs too: a fork PR from an allowed author runs only when a person applied the label."""
+        from lab import poller
+        from lab.config import CFG
+        from lab.plugins.reporters import NoReporter
+        CFG["live_cores"], CFG["allow_authors"] = ["sgx545"], ["contrib"]
+        head = "e" * 40
+        pr = {"number": 88, "user": {"login": "contrib"}, "labels": [{"name": "gate: sgx545"}],
+              "head": {"sha": head, "repo": {"full_name": "contrib/fork"}}, "base": {"ref": "dev"}}
+        actor = {"login": "github-actions[bot]", "type": "Bot"}
+        pend = []
+
+        class Rep(NoReporter):
+            def pending(self, row, desc=""):
+                pend.append(desc)
+
+        class GH:
+            def get(self, path):
+                if "/events" in path:
+                    return [{"event": "labeled", "label": {"name": "gate: sgx545"}, "actor": actor}]
+                return [pr]
+
+            def permission(self, repo, user):
+                return "read"
+        try:
+            poller.poll_once(GH(), Rep({}))
+            self.assertEqual(db.q("SELECT id FROM jobs WHERE pr=88"), [])
+            self.assertEqual(len(pend), 1)
+            actor = {"login": "contrib", "type": "User"}            # the author labels it: allowed
+            poller.poll_once(GH(), Rep({}))
+            self.assertEqual(len(db.q("SELECT id FROM jobs WHERE pr=88")), 1)
+        finally:
+            CFG["live_cores"], CFG["allow_authors"] = [], []
+
     def test_poller_ignores_existing_statuses(self):
         """A pending lab/* status posted by someone else (a CI workflow) never counts as queued: the poller
         keys only on its own records of (PR, head, job type, core), and never reads statuses at all."""
@@ -390,6 +424,19 @@ class T(unittest.TestCase):
             P._load, P._loaded = real, True
         self.assertEqual(calls, [1, 2])
         self.assertEqual(seen, [2] * 6)
+
+    def test_token_expiry_warning(self):
+        import calendar
+        import time as _time
+        from lab.github import token_expiry
+        db.gh_set("token-expires", "2027-03-25 21:28:09 UTC")
+        t = calendar.timegm(_time.strptime("2027-03-25 21:28:09", "%Y-%m-%d %H:%M:%S"))
+        self.assertIsNone(token_expiry(now=t - 30 * 86400)["warning"])
+        w = token_expiry(now=t - 10 * 86400)
+        self.assertEqual(w["days_left"], 10.0)
+        self.assertIn("expires in 10 days", w["warning"])
+        self.assertIn("expired", token_expiry(now=t + 1)["warning"])
+        db.conn().execute("DELETE FROM gh WHERE key='token-expires'")
 
     def test_rig_dirs_bind_outermost(self):
         from lab.jobs.base import outer_dirs

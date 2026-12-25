@@ -6,6 +6,7 @@ import urllib.request
 from . import secrets
 
 API = "https://api.github.com"
+EXP_HDR = "github-authentication-token-expiration"   # sent for tokens that expire
 
 
 class GitHubError(Exception):
@@ -33,6 +34,7 @@ class GH:
             try:
                 with urllib.request.urlopen(r, timeout=timeout) as resp:
                     self.remaining = resp.headers.get("X-RateLimit-Remaining")
+                    self._note_expiry(resp.headers.get(EXP_HDR))
                     b = resp.read()
                     if raw:
                         return b
@@ -47,6 +49,12 @@ class GH:
                     time.sleep(5)
                     continue
                 raise GitHubError(f"{method} {path}: {e}") from e
+
+    def _note_expiry(self, v):
+        if v and v != getattr(self, "_exp", None):
+            self._exp = v
+            from . import db
+            db.gh_set("token-expires", v)
 
     def get(self, path):
         return self.req("GET", path)
@@ -89,3 +97,27 @@ class GH:
             return self.get(f"/repos/{repo}/collaborators/{user}/permission").get("permission")
         except GitHubError:
             return "none"
+
+
+def token_expiry(now=None):
+    """The github-token's expiry (GitHub's header, else github_token_expires), days left, and a warning
+    inside token_warn_days."""
+    import calendar
+    from . import db
+    from .config import CFG
+    v = db.gh_get("token-expires") or CFG.get("github_token_expires")
+    if not v:
+        return {"expires": None, "days_left": None, "warning": None}
+    v = str(v)
+    try:
+        t = calendar.timegm(time.strptime(v[:19], "%Y-%m-%d %H:%M:%S"))
+    except ValueError:
+        t = calendar.timegm(time.strptime(v[:10], "%Y-%m-%d"))
+    days = (t - (now or time.time())) / 86400
+    warn = None
+    if days <= 0:
+        warn = f"the github-token expired {v}: the lab cannot post statuses until a new one is stored"
+    elif days < CFG.get("token_warn_days", 14):
+        warn = (f"the github-token expires in {days:.0f} days ({v}): make a new fine-grained token with the same "
+                "permissions and store it with `sgx-lab secret set github-token`")
+    return {"expires": v, "days_left": round(days, 1), "warning": warn}

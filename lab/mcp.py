@@ -188,6 +188,7 @@ def lab_health():
     hb = db.gh_get("service-heartbeat")
     return {"service_heartbeat_age_s": round(time.time() - hb) if hb else None, "poller": db.gh_get("poller-last"),
             "reporter": CFG.get("reporter"), "live_cores": CFG.get("live_cores"),
+            "github_token": __import__("lab.github", fromlist=["token_expiry"]).token_expiry(),
             "plugins": __import__("lab.plugins", fromlist=["available"]).available(),
             "bridge_last_sync_age_s": round(time.time() - db.gh_get("bridge-last-sync")) if db.gh_get("bridge-last-sync") else None,
             "active_jobs": db.q("SELECT id, type, box, status, phase FROM jobs WHERE status IN "

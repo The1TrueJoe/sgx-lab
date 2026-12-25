@@ -35,12 +35,14 @@ also be queued through the MCP (`queue_job`; `params.post_status: true` posts th
 
 A PR's artifacts run on the boards (never on the lab host). The lab queues a labeled PR when:
 
-- its author is in `maintainers` or `allow_authors`, or
+- its author is in `maintainers`, or
 - its branch is in the repository itself (only collaborators can push there), or
-- for any other PR: a person with write, maintain or admin permission applied `lab: approve` (read from the
-  issue's events; if a bot applied it last, it does not count). A `gate:`, `bench:` or `smoke:` label alone,
-  whoever added it, never runs fork code. The lab removes `lab: approve` after queueing, so an approval covers
-  one head commit.
+- for a fork PR: a person applied the `gate:`, `bench:` or `smoke:` label, and that person has write, maintain
+  or admin permission or is in `allow_authors`; or such a person with write access applied `lab: approve`.
+  Who applied a label is read from the issue's events, and a label a bot applied last never counts: CI
+  labels fork PRs with the gates their changes need, and that alone runs nothing. The PR then shows a
+  pending status that waits for `lab: approve`. The lab removes `lab: approve` after queueing, so an
+  approval covers one head commit.
 
 Each job is keyed on (PR, head commit, job type, core): a label removed and added again, by a person or a
 bot, never runs the same head twice. The poller never reads commit statuses: a `pending` lab/* status that a CI workflow posts

@@ -29,7 +29,10 @@ A fine-grained personal access token, owned by an account with write access to t
 - Permissions: Actions: Read (runs, artifacts); Commit statuses: Read and write; Pull requests: Read and write
   (the comment); Issues: Read and write (who applied a label, removing a consumed approval label);
   Contents: Read; Metadata: Read.
-- Expiration: 90 days, with a reminder.
+- Expiration: 90 days. GitHub sends the expiry with every API reply, and the lab keeps it:
+  `token_warn_days` (default 14) before it, `lab_health` and the dashboard show a warning and the event log
+  gets one warn line a day. `github_token_expires: YYYY-MM-DD` in lab.yaml covers the time before the first
+  API call. To rotate, make a new token with the same settings and run `sgx-lab secret set github-token`.
 
 Until it exists, run with `reporter: dry-run`: the lab writes what it would post into each job dir, and
 fetches artifacts that a maintainer staged (`tools/stage-artifact.sh`) or that public releases provide.

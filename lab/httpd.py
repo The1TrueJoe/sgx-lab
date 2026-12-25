@@ -120,9 +120,12 @@ def dashboard_html():
     jr = "".join(f"<tr><td>{j['id']}</td><td>{j['type']}</td><td>{j['core']}</td><td>{j['box'] or ''}</td>"
                  f"<td>{j['status']}</td><td>{html.escape(j['phase'] or '')}</td><td>{j['pr'] or ''}</td>"
                  f"<td>{time.strftime('%m-%d %H:%M', time.gmtime(j['created']))}</td></tr>" for j in jobs)
+    from .github import token_expiry
+    w = token_expiry()["warning"]
+    banner = f"<p style='background:#fde68a;padding:8px'>{html.escape(w)}</p>" if w else ""
     return ("<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=60><title>sgx-lab</title>"
             "<style>body{font:14px system-ui;margin:2em}td,th{padding:4px 10px;border-bottom:1px solid #ddd;text-align:left}</style>"
-            "<h1>sgx-lab</h1><h2>Boards</h2><table><tr><th>Board</th><th>Core</th><th>IP</th><th>Health</th><th>Lease</th>"
+            "<h1>sgx-lab</h1>" + banner + "<h2>Boards</h2><table><tr><th>Board</th><th>Core</th><th>IP</th><th>Health</th><th>Lease</th>"
             "<th>eMMC life fields</th><th>Bytes written (last jobs)</th></tr>" + "".join(rows) + "</table>"
             "<h2>Jobs</h2><table><tr><th>#</th><th>Type</th><th>Core</th><th>Box</th><th>Status</th><th>Phase</th>"
             "<th>PR</th><th>Queued (UTC)</th></tr>" + jr + "</table>")

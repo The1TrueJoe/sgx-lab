@@ -11,7 +11,7 @@ import time
 import traceback
 from . import db, report
 from .config import CFG
-from .github import GH, GitHubError
+from .github import GH, GitHubError, token_expiry
 
 LABEL = re.compile(r"^(gate|bench|smoke):\s*(sgx\d{3})$")
 
@@ -24,8 +24,10 @@ def wanted(labels):
 
 
 def trusted(pr, repo):
+    """A branch in the repository, or a maintainer's PR, runs on any lab label. A fork PR runs only on a
+    label a person applied (label_approver): CI labels fork PRs too, and a bot's label never runs fork code."""
     a = pr["user"]["login"]
-    if a in CFG["allow_authors"] or a in CFG["maintainers"]:
+    if a in CFG["maintainers"]:
         return True, f"author {a}"
     if pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == repo:
         return True, "branch in the repository"
@@ -36,9 +38,9 @@ def is_bot(actor):
     return actor.get("type") == "Bot" or (actor.get("login") or "").endswith("[bot]")
 
 
-def label_approver(gh, repo, number, label):
-    """Who last applied `label`, if a person with write access; else None. A label a bot applied (or
-    re-applied after a person) never approves fork code."""
+def label_approver(gh, repo, number, label, allow=()):
+    """Who last applied `label`, if a person with write access (or listed in allow); else None. A label a
+    bot applied (or re-applied after a person) never approves fork code."""
     actor, page = None, 1
     while page <= 5:
         ev = gh.get(f"/repos/{repo}/issues/{number}/events?per_page=100&page={page}")
@@ -49,7 +51,7 @@ def label_approver(gh, repo, number, label):
         if len(ev) < 100:
             break
         page += 1
-    if actor and gh.permission(repo, actor) in ("admin", "maintain", "write"):
+    if actor and (actor in allow or gh.permission(repo, actor) in ("admin", "maintain", "write")):
         return actor
     return None
 
@@ -66,20 +68,28 @@ def poll_once(gh, rep=None):
             continue
         sha, n = pr["head"]["sha"], pr["number"]
         ok, why = trusted(pr, repo)
-        approver = None
+        approver, by = None, {}
         if not ok:
             if approve in labels:
                 approver = label_approver(gh, repo, n, approve)
             if not approver:
-                for typ, core in jobs:
+                for typ, core in list(jobs):
+                    name = next(l for l in labels if LABEL.match(l) and LABEL.match(l).groups() == (typ, core))
+                    who = label_approver(gh, repo, n, name, allow=CFG["allow_authors"])
+                    if who:
+                        by[(typ, core)] = f"labeled by {who}"
+                        continue
+                    jobs.remove((typ, core))
                     key = f"{n}:{sha}:{typ}:{core}:waiting"
                     if not db.gh_get(key):
                         rep.pending({"id": 0, "sha": sha, "context": report.context(typ, core), "params": "{}"},
                                     f"waiting for a maintainer's {approve}")
                         db.gh_set(key, True)
-                continue
+                if not jobs:
+                    continue
         queued = False
         for typ, core in jobs:
+            why_ = approver or by.get((typ, core)) or why
             key = f"{n}:{sha}:{typ}:{core}"
             if db.gh_get(key):
                 continue
@@ -88,16 +98,25 @@ def poll_once(gh, rep=None):
                 db.conn().execute("UPDATE jobs SET status='cancelling' WHERE id=?", (old["id"],))
             params = {"repo": repo, "pr": n, "cand_sha": sha, "base_branch": pr["base"]["ref"]}
             try:
-                jid = queue(typ, core=core, params=params, requester=f"PR label ({approver or why})",
+                jid = queue(typ, core=core, params=params, requester=f"PR label ({why_})",
                             pr=n, sha=sha, context=report.context(typ, core))
             except ValueError as e:
                 db.gh_set(key, {"skipped": str(e)})
                 continue
             db.gh_set(key, {"job": jid})
-            db.event(f"PR #{n} {sha[:8]}: {typ} {core} -> job {jid} ({approver or why})", job_id=jid)
+            db.event(f"PR #{n} {sha[:8]}: {typ} {core} -> job {jid} ({why_})", job_id=jid)
             queued = True
         if queued and approver:
             gh.remove_label(repo, n, approve)
+
+
+def warn_token():
+    """One warn event a day once the token is near expiry (lab_health and the dashboard show it always)."""
+    w = token_expiry()["warning"]
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    if w and db.gh_get("token-warned") != day:
+        db.event(w, level="warn")
+        db.gh_set("token-warned", day)
 
 
 def loop():
@@ -106,6 +125,7 @@ def loop():
             gh = GH()
             poll_once(gh)
             db.gh_set("poller-last", {"t": time.time(), "rate_remaining": gh.remaining})
+            warn_token()
         except GitHubError as e:
             db.gh_set("poller-last", {"t": time.time(), "error": str(e)[:300]})
         except Exception:
