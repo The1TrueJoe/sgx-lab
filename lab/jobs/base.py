@@ -8,6 +8,7 @@ log streaming, and the policies the core enforces whatever a plugin does:
 """
 import json
 import os
+import re
 import shlex
 import tarfile
 import time
@@ -71,6 +72,7 @@ class Job:
         self.budget = self.bp.flash_budget_bytes
         self.charged = 0
         self.rig = []
+        self.quiet_wanted, self.quiet_env, self.quiet_state, self.touched = False, {}, {"mode": "off"}, False
         self.dir = jobdir(self.id)
         self.bdir = f"/tmp/sgxlab/{self.id}"
         self.logf = open(os.path.join(self.dir, "lab.log"), "a", buffering=1)
@@ -196,19 +198,64 @@ class Job:
 
     def prepare(self):
         self.wait_enrolled()
+        self.touched = True
         self.phase("prepare-board")
         # prep.sh goes over stdin: nothing lands on the board before the tmpfs exists.
         with open(os.path.join(BOXSCRIPTS, "prep.sh")) as f:
             p = self.box.run(f"sh -s {self.bdir}", input=f.read(), timeout=60)
         if p.returncode != 0:
             raise JobFailed(f"board tmpfs: {p.stdout.strip()} {p.stderr.strip()}")
-        for s in ("common.sh", "start.sh", "rig.sh"):
+        for s in ("common.sh", "start.sh", "rig.sh", "quiet.sh"):
             self.box.push(os.path.join(BOXSCRIPTS, s), f"{self.bdir}/{s}")
         self.log(f"board work dir {self.bdir}: {p.stdout.strip()}; flash budget {self.budget} B")
         self.quiet_rig()
+        if self.quiet_wanted:
+            self.quiet_env = self.quiet()
         self.oops0 = self.oopses()
         self.idle_rate()
         self.s0 = self.snapshot("before")
+
+    def quiet(self):
+        """bench_quiet: stop the board's own services for the job and/or run it SCHED_FIFO; restore_board undoes it.
+        Board conf: bench_quiet {mode: stop|chrt|both, stop: [init.d names without Snn], chrt_prio: 10}.
+        Job params: quiet: false skips it (for an A/B), quiet_mode overrides mode."""
+        q = self.b.get("bench_quiet") or {}
+        mode = "off" if self.params.get("quiet") is False or not q else (self.params.get("quiet_mode") or q.get("mode", "stop"))
+        self.quiet_state = {"mode": mode}
+        if mode == "off":
+            return {}
+        if mode not in ("stop", "chrt", "both"):
+            raise JobFailed(f"bench_quiet mode {mode!r}: use stop, chrt or both")
+        svcs = [str(x) for x in q.get("stop", [])] if mode in ("stop", "both") else []
+        prio = int(q.get("chrt_prio", 10)) if mode in ("chrt", "both") else 0
+        if any(not re.fullmatch(r"[\w.-]+", x) for x in svcs) or not (prio == 0 or 1 <= prio <= 49):
+            raise JobFailed("bench_quiet: service names are init.d names; chrt_prio 1-49 (under the IRQ threads)")
+        out = self.box.out(f"sh {self.bdir}/quiet.sh on {self.bdir} {prio} {' '.join(svcs)}", timeout=120)
+        st = self.quiet_state
+        st.update({"stopped": [], "missing": [], "failed": [], "chrt": prio or None})
+        for line in out.splitlines():
+            f = line.split()
+            if len(f) == 2 and f[0] in ("stopped", "missing", "failed"):
+                st[f[0]].append(f[1])
+            elif len(f) == 3 and f[0] == "rt":
+                st["rt_cap"] = f"{f[1]} -> {f[2]}"
+        self.log(f"bench_quiet {mode}: stopped {' '.join(st['stopped']) or 'nothing'}"
+                 + (f"; missing {' '.join(st['missing'])}" if st["missing"] else "")
+                 + (f"; stop failed {' '.join(st['failed'])}" if st["failed"] else "")
+                 + (f"; SCHED_FIFO {prio}" if prio else "") + (f"; RT cap {st['rt_cap']}" if "rt_cap" in st else ""))
+        return {"QUIET_CHRT": prio} if prio else {}
+
+    def restore_board(self):
+        """Undo quiet() and the rig binds. Safe to run twice; on any job end except a held board."""
+        if not getattr(self, "touched", True):
+            return
+        try:
+            out = self.box.run("; ".join(f"[ -f {self.bdir}/{s}.sh ] && sh {self.bdir}/{s}.sh off {self.bdir}"
+                                         for s in ("quiet", "rig")) + "; true", timeout=180, retries=2).stdout
+            if out.strip():
+                self.log("restore: " + " ".join(out.split()))
+        except Exception as e:
+            self.log(f"restore: {e}", "warn")
 
     def check_rig(self, suites):
         self.rig = outer_dirs(d for _, s in suites for d in s.rig_dirs())
@@ -330,8 +377,9 @@ class Job:
             raise FlashBudget(f"{total} B written during the job passes the {self.budget} B budget")
 
     def cleanup_board(self):
+        self.restore_board()
         try:
-            self.box.run(f"[ -f {self.bdir}/rig.sh ] && sh {self.bdir}/rig.sh off {self.bdir}; rm -rf {self.bdir}; rmdir /tmp/sgxlab 2>/dev/null; grep -q ' /tmp/sgxlab ' /proc/mounts "
+            self.box.run(f"rm -rf {self.bdir}; rmdir /tmp/sgxlab 2>/dev/null; grep -q ' /tmp/sgxlab ' /proc/mounts "
                          f"&& [ -z \"$(ls /tmp/sgxlab)\" ] && umount /tmp/sgxlab; true", timeout=60, retries=2)
         except Exception as e:
             self.log(f"cleanup: {e}", "warn")
@@ -374,6 +422,7 @@ def run_job(job):
         job.execute()
         return "done", None
     except Cancelled:
+        job.restore_board()
         return "cancelled", "cancelled"
     except Wedged as e:
         wedge(job, str(e))
@@ -388,4 +437,5 @@ def run_job(job):
         return "error", str(e)
     except Exception as e:
         job.log(traceback.format_exc(), "error")
+        job.restore_board()
         return "failed", f"{type(e).__name__}: {e}"

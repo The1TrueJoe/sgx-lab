@@ -9,6 +9,10 @@ from ..plugins.suites import parse_bench
 class Bench(Job):
     kind = "bench"
 
+    def __init__(self, row, b):
+        super().__init__(row, b)
+        self.quiet_wanted = True
+
     def suites(self):
         want = self.params.get("suites")
         s = [x for x in inventory.suites_of(self.b, "metrics") if not want or x[0] in want]
@@ -31,13 +35,17 @@ class Bench(Job):
                "PARTS": " ".join(s.part for _, s in suites)}
         for _, s in suites:
             env.update(s.env(self, ["base", "cand"]))
+        env.update(self.quiet_env)
         rc = self.run_detached("bench.sh", env, self.max_secs(4))
         self.collect()
+        qf = os.path.join(self.dir, "out", "quiet.txt")
+        if self.quiet_state.get("chrt"):
+            self.quiet_state["chrt_applied"] = os.path.exists(qf)
         lower = {m for _, s in suites for m in s.lower_better}
         metrics = compare.metrics(parse_bench(os.path.join(self.dir, "out")), lower,
                                   self.params.get("min_pct", 2.0), self.params.get("k", 3.0))
         reg = [m for m, v in metrics.items() if v["verdict"] == "regression"]
         self.result = {"rc": rc, "metrics": metrics, "regressions": reg, "wear": self.wear,
-                       "builds": self.params.get("builds", {}),
+                       "builds": self.params.get("builds", {}), "quiet": self.quiet_state,
                        "verdict": "error" if rc != 0 or not metrics else ("failure" if reg else "success")}
         self.cleanup_board()

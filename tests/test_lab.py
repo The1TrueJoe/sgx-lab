@@ -281,11 +281,14 @@ class T(unittest.TestCase):
         j.snapshot = lambda tag: {}
         j.wait = lambda secs: 0
         j.rig = ["/root/rig"]
+        j.quiet_wanted, j.params, j.b = True, {}, {"name": "q", "bench_quiet": {"mode": "both", "stop": ["svc"]}}
         j.prepare()
         j.run_detached("bench.sh", {"X": 1}, 60)
         j.cleanup_board()
         self.assertTrue(any("rig.sh on /tmp/sgxlab/9 /root/rig" in c for c in j.box.cmds), j.box.cmds)
         self.assertTrue(any("rig.sh off" in c for c in j.box.cmds), j.box.cmds)
+        self.assertTrue(any("quiet.sh on /tmp/sgxlab/9 10 svc" in c for c in j.box.cmds), j.box.cmds)
+        self.assertTrue(any("quiet.sh off" in c for c in j.box.cmds), j.box.cmds)
         self.assertTrue(all(f.startswith(j.bdir + "/") for f in j.box.files), j.box.files)
         for cmd in j.box.cmds:
             for path in re.findall(r"sh (/\S+)", cmd):
@@ -320,6 +323,48 @@ class T(unittest.TestCase):
             j = job("idle-boot", ["1000\n100\n", "1000\n", "1000\n"])
             j.idle_rate()
             self.assertIn("idle_note", j.wear)
+
+    def test_bench_quiet(self):
+        from lab.jobs.base import Job, JobFailed
+        from lab import report as rep
+
+        class Box:
+            def __init__(self):
+                self.cmds = []
+
+            def out(self, cmd, **k):
+                self.cmds.append(cmd)
+                return "stopped ohcaudiod\nmissing nqptp\nrt 1000000 950000\n" if " on " in cmd else ""
+
+            def run(self, cmd, **k):
+                return type("P", (), {"stdout": self.out(cmd)})()
+
+        def job(conf, params=None):
+            j = Job.__new__(Job)
+            j.box, j.bdir, j.params, j.touched = Box(), "/tmp/sgxlab/9", params or {}, True
+            j.b = {"name": "q", "bench_quiet": conf}
+            j.log = lambda *a, **k: None
+            return j
+        j = job({"mode": "both", "stop": ["ohcaudiod", "nqptp"], "chrt_prio": 10})
+        self.assertEqual(j.quiet(), {"QUIET_CHRT": 10})
+        self.assertIn("quiet.sh on /tmp/sgxlab/9 10 ohcaudiod nqptp", j.box.cmds[0])
+        self.assertEqual((j.quiet_state["stopped"], j.quiet_state["missing"]), (["ohcaudiod"], ["nqptp"]))
+        self.assertEqual(j.quiet_state["rt_cap"], "1000000 -> 950000")
+        j.restore_board()
+        self.assertIn("quiet.sh off /tmp/sgxlab/9", j.box.cmds[-1])
+        j = job({"stop": ["ohcio"]})
+        self.assertEqual(j.quiet(), {})
+        self.assertIn(" 0 ohcio", j.box.cmds[0])
+        j = job({"stop": ["ohcio"]}, {"quiet": False})
+        self.assertEqual((j.quiet(), j.quiet_state), ({}, {"mode": "off"}))
+        self.assertEqual(j.box.cmds, [])
+        for bad in ({"stop": ["a;reboot"]}, {"mode": "chrt", "chrt_prio": 60}, {"mode": "loud"}):
+            with self.assertRaises(JobFailed):
+                job(bad).quiet()
+        b = {"name": "q", "core": "sgx545", "public_name": "a board"}
+        md = rep.bench_md(b, {"metrics": {}, "quiet": {"mode": "stop", "stopped": ["x", "y"], "chrt": None}})
+        self.assertIn("2 board services stopped", md)
+        self.assertNotIn("x", md.split("Quiet board:")[1].replace("services", ""))
 
     def test_rig_dirs_bind_outermost(self):
         from lab.jobs.base import outer_dirs

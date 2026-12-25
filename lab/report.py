@@ -91,6 +91,13 @@ def bench_md(b, res):
         lines.append(f"| {m} | {_num(v.get('base'))} | {_num(v.get('cand'))} | {_pct(v.get('delta_pct'))} | "
                      f"±{v.get('noise_pct', 0)}% (n={v.get('n_base', 0)}/{v.get('n_cand', 0)}) | {v['verdict']} |")
     lines += ["", "Medians; a change counts only beyond max(2%, 3× the noise). Higher is better except `-ms`."]
+    q = res.get("quiet") or {}
+    if q.get("mode", "off") != "off":
+        parts = ([f"{len(q.get('stopped', []))} board services stopped"] if q.get("stopped") is not None and q["mode"] != "chrt" else []) + \
+                ([f"SCHED_FIFO {q['chrt']}" + ("" if q.get("chrt_applied", True) else " (refused)")] if q.get("chrt") else [])
+        lines.append(f"Quiet board: {', '.join(parts)}.")
+    else:
+        lines.append("Quiet board: off (board services ran during the bench).")
     return "\n".join(lines)
 
 

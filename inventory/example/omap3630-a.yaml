@@ -16,5 +16,8 @@ sources:
 suites:
   smoke: {}
 
+# Stopped for each bench (init.d names without Snn): their CPU on one core makes frame times bimodal.
+bench_quiet: {mode: stop, stop: [audiod, iod]}
+
 storage: {device: mmcblk0, never_write: [mtdblock0, mtdblock1, mtdblock2, mtdblock3]}
 policy: {auto_power_cycle: false, unattended_reboot: false, unattended_ramboot: false, max_job_hours: 4}

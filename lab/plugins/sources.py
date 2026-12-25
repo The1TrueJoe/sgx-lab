@@ -121,7 +121,10 @@ def pack(artdir, members, out_tgz, root, deb=None, deb_root="opt/sgx"):
     with tarfile.open(out_tgz, "w:gz") as tf:
         tf.add(dst, arcname=root)
     head_p = os.path.join(dst, "HEAD")
-    head = open(head_p).read().strip() if os.path.exists(head_p) else ""
+    head = ""
+    if os.path.exists(head_p):
+        with open(head_p) as f:
+            head = f.read().strip()
     shutil.rmtree(work)
     return head
 

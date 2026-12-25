@@ -3,6 +3,11 @@
 # Lines "R<round> <kit> <metric> <value>" to $D/out/bench.txt.
 # Env: KITS ROUNDS SECS PARTS (sgx-bench glmark2 app-fps) GLMARK GLMARK_ARGS APPS.
 D=$1; . "$D/env"; . "$D/common.sh"
+if [ "${QUIET_CHRT:-0}" -gt 0 ] && [ -z "$QUIET_IN" ]; then # bench_quiet chrt: re-run under SCHED_FIFO
+	export QUIET_IN=1
+	chrt -f "$QUIET_CHRT" true 2> /dev/null && exec chrt -f "$QUIET_CHRT" sh "$0" "$D"
+	echo "quiet: chrt -f $QUIET_CHRT refused; normal priority"
+fi
 set -- $KITS; A=$1 B=$2
 T0=$(dmesg | grep -c 'job timed out')
 med() { sort -n | awk '{a[NR]=$1} END {if (NR) print (NR % 2) ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2}'; }
@@ -26,6 +31,7 @@ one() { # one ROUND KIT
 }
 echo "== bench start $(date -u +%T) $(uname -r) $(rs)"
 : > "$D/out/bench.txt"
+[ -n "$QUIET_IN" ] && echo "fifo $QUIET_CHRT" > "$D/out/quiet.txt"
 r=1
 while [ $r -le "${ROUNDS:-5}" ]; do
 	if [ $((r % 2)) = 1 ]; then one $r $A; one $r $B; else one $r $B; one $r $A; fi

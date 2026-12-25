@@ -87,6 +87,10 @@ Shapes: `cases` (gates: per-list `{kit: {test: status}}` plus reruns), `metrics`
 | `custom` | plain | a maintainer's script |
 
 All metric suites of a board share one interleaved `bench.sh` run, so every metric sees the same rounds.
+A board's own services can take enough CPU to make frame times bimodal (about a third of a single-core
+OMAP3630 board), so a board can name services to stop for the run, or run it `SCHED_FIFO` (`bench_quiet` in
+[inventory.md](inventory.md)). The PR comment says which, as a count; a board left held after a wedge keeps
+them stopped until someone runs `sh /tmp/sgxlab/<job>/quiet.sh off /tmp/sgxlab/<job>` or reboots it.
 
 ### reporter: where results go
 
