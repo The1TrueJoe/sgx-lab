@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status);
 CREATE TABLE IF NOT EXISTS leases (
   box TEXT PRIMARY KEY, job_id INTEGER, holder TEXT NOT NULL, state TEXT NOT NULL, since REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS waiters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, box TEXT NOT NULL, job_id INTEGER, holder TEXT, purpose TEXT, ttl REAL,
+  since REAL NOT NULL, seen REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS boxes (
   name TEXT PRIMARY KEY, health TEXT NOT NULL DEFAULT 'ok', note TEXT, ip TEXT, last_seen REAL,
   legacy_owner TEXT, legacy_seen REAL, enrolled INTEGER DEFAULT 0);
@@ -41,9 +44,11 @@ def conn():
         c.execute("PRAGMA journal_mode=WAL")
         c.execute("PRAGMA busy_timeout=30000")
         c.executescript(SCHEMA)
-        for col in ("enrolled INTEGER DEFAULT 0", "legacy_busy REAL"):
+        for tab, col in (("boxes", "enrolled INTEGER DEFAULT 0"), ("boxes", "legacy_busy REAL"),
+                         ("leases", "kind TEXT DEFAULT 'job'"), ("leases", "lease_id TEXT"),
+                         ("leases", "purpose TEXT"), ("leases", "expires REAL"), ("leases", "ttl REAL")):
             try:
-                c.execute(f"ALTER TABLE boxes ADD COLUMN {col}")
+                c.execute(f"ALTER TABLE {tab} ADD COLUMN {col}")
             except sqlite3.OperationalError:
                 pass
         _local.c = c

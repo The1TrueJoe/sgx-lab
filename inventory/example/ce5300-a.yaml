@@ -5,7 +5,6 @@ name: ce5300-a                 # local name: never appears in public text
 core: sgx545
 soc: CE5300
 public_name: a CE5300 board    # what public text calls it
-legacy_lock: ce5300-a.lock     # optional: a mkdir lock other users take (bridge/README.md)
 
 discovery: {plugin: mac-sweep, mac: "02:00:00:00:00:01", subnet: 192.0.2.0/24}
 transport: {plugin: ssh, user: root}

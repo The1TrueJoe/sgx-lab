@@ -29,14 +29,15 @@ as `error` and its board is held; deploy between jobs (`lab_health` lists active
 
 ## Enroll a board
 
-The lab needs its public key in the board's `authorized_keys` (a few hundred bytes, once). From a machine the
-board already accepts:
+The lab needs its public key in the board's `authorized_keys` (a few hundred bytes, once). Take a lease on
+the board, then from a machine the board already accepts:
 
 ```bash
-SGXLAB_SSH=sgxlab@<lab-host> SGXLAB_LOCKS=<lock dir> FORCE=1 sh bridge/enroll.sh <board> <board>.lock
+SGXLAB_SSH=sgxlab@<lab-host> sh tools/enroll.sh <board> <lease id>
 ```
 
-With the lock bridge running, enrollment happens by itself during the board's first lab lease.
+`FORCE=1` skips the lease check when the board's owner says so. A job on a board without the key waits up
+to 15 minutes for it, then fails.
 
 ## Stage artifacts without a token
 
@@ -47,20 +48,12 @@ SGXLAB_SSH=sgxlab@<lab-host> tools/stage-artifact.sh The1TrueJoe/powervr_sgx <ru
 Streams the artifact through the local `gh` login into the lab's cache; jobs then name the run
 (`cand_run`/`base_run`, or `params.runs.<role>.<side>`).
 
-## Existing mkdir locks: the bridge
+## Board leases
 
-Sites where people already share boards through a directory of mkdir locks (`<name>.lock` with an owner file,
-`<name>.queue` with one line per waiter, first line a header) can keep it during the move to the lab. Set
-`bridge_legacy_locks: true` and `legacy_lock:` per board, and run the bridge where the lock dir is:
-
-```bash
-SGXLAB_LOCKS=<lock dir> SGXLAB_SSH=sgxlab@<lab-host> python3 bridge/lockbridge.py
-```
-
-Every 15 s it reports which locks are held, and carries out the lab's answer: queue the lab's line, take a
-lock when the lab's line is first in line, release it when the job ends. It never breaks a lock that is not
-the lab's. A held lock shows up as an `external` lease, and lab jobs wait in line behind it.
-`bridge/sgx-lab-bridge.plist.in` runs it as a macOS launch agent.
+The lab owns every board's lock. Lab jobs and sessions wait in one first-come line per board; a session takes
+a board with `acquire_board` (MCP) or `sgx-lab lease acquire` over ssh ([boards.md](boards.md)). A session's
+lease expires on its TTL unless renewed, except on a board in `needs_attention`, which stays held until a
+person clears it.
 
 ## A held board
 

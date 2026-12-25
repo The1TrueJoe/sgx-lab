@@ -6,7 +6,7 @@
 |---|---|
 | `lab/service.py` | the service: scheduler tick every 5 s, job threads, poller thread, HTTP server |
 | `lab/db.py` | SQLite (WAL): jobs, leases, board health, events, wear samples, GitHub bookkeeping |
-| `lab/leases.py` | one exclusive lease per board; optional bridge to an existing mkdir-lock scheme |
+| `lab/leases.py` | one exclusive lease per board, one first-come line per board shared by jobs and sessions, session TTLs |
 | `lab/jobs/` | the harness (`base.py`) and the job types: gate, bench, smoke, custom |
 | `lab/plugins/` | every board-specific behavior, by kind (see [plugins.md](plugins.md)) |
 | `lab/compare.py`, `lab/stats.py` | case classification and noise-aware metric comparison |

@@ -23,7 +23,7 @@ The inventory is site data and stays out of this repo. The lab reads one YAML fi
 | `idle_quiet_secs` | no | a board busy or booted this recently before the sample gets no net estimate (default 300) |
 | `bench_quiet` | no | for bench jobs: `mode` `stop` (default), `chrt` or `both`; `stop: [...]` init.d service names without the `Snn` prefix, stopped before the idle sample and started again after the job (also after a failed or cancelled one); `chrt_prio` (default 10, 1-49) runs the bench `SCHED_FIFO`, with RT tasks capped at 95% of the CPU for the job if the board had no cap. The result's `quiet` records what was done. A job's `quiet: false` or `quiet_mode` overrides it |
 | `policy` | no | `auto_power_cycle`, `unattended_reboot`, `unattended_ramboot` (all default false), `max_job_hours`, `power_off_secs` |
-| `legacy_lock` | no | the board's lock name in an existing mkdir-lock scheme ([operations.md](operations.md)) |
+| `legacy_lock` | no | a lock name the board had in an older scheme: only added to the public-text scrubber's words |
 | `hazards` | no | free text shown in `box_status` |
 
 ## plugs.yaml

@@ -12,7 +12,7 @@ shutil.copytree(os.path.join(HERE, "inventory", "example"), INV, ignore=shutil.i
 cfg = os.path.join(TMP, "lab.yaml")
 with open(cfg, "w") as f:
     f.write(f"state_dir: {TMP}/state\njobs_dir: {TMP}/jobs\ncache_dir: {TMP}/cache\ninventory_dir: {INV}\n"
-            f"plugins_dir: {TMP}/plugins\nbridge_legacy_locks: true\nprivate_words: [secret-house]\n"
+            f"plugins_dir: {TMP}/plugins\nprivate_words: [secret-house]\n"
             f"secrets_dir: {TMP}/secrets\n")
 os.environ["SGXLAB_CONFIG"] = cfg
 sys.path.insert(0, HERE)
@@ -103,27 +103,64 @@ class T(unittest.TestCase):
         d = parse_diskstats(t)
         self.assertEqual(d["mmcblk0"][1], 640)
 
-    def test_lease_bridge(self):
-        free = {"held": False, "owner": None, "ours": False}
-        self.assertEqual(leases.try_acquire("ce5300-a", 7, "sgx-lab job 7"), "pending-legacy")
-        self.assertIsNone(leases.try_acquire("ce5300-a", 8, "sgx-lab job 8"))
-        st = {"ce5300-a.lock": dict(free)}
-        r = leases.bridge_sync(st)
-        self.assertEqual(r["locks"], ["ce5300-a.lock"])
-        self.assertIn({"take": "ce5300-a", "lock": "ce5300-a.lock", "job": 7, "holder": "sgx-lab job 7"}, r["actions"])
-        st["ce5300-a.lock"] = {"held": True, "owner": "sgx-lab job 7 ...", "ours": True}
-        leases.bridge_sync(st)
-        self.assertEqual(leases.get("ce5300-a")["state"], "granted")
-        leases.release("ce5300-a", 7)
-        self.assertIn({"release": "ce5300-a", "lock": "ce5300-a.lock"}, leases.bridge_sync(st)["actions"])
-        st["ce5300-a.lock"] = {"held": True, "owner": "someone else", "ours": False}
-        leases.bridge_sync(st)
-        leases.bridge_sync(st)
-        self.assertEqual(leases.get("ce5300-a")["state"], "external")
-        self.assertEqual(leases.try_acquire("ce5300-a", 9, "sgx-lab job 9"), "waiting")
-        st["ce5300-a.lock"] = dict(free)
-        leases.bridge_sync(st)
-        self.assertEqual(leases.get("ce5300-a")["state"], "pending-legacy")
+    def test_leases_shared_line(self):
+        """Jobs and sessions share one first-come line per board; session leases expire unless the board
+        needs attention."""
+        import time as _time
+        from lab import mcp
+        B = "ce5300-a"
+        now = _time.time()
+        for jid in (7, 8, 9):
+            db.conn().execute("INSERT OR REPLACE INTO jobs(id, type, core, status, params, created) VALUES "
+                              "(?, 'gate', 'sgx545', 'waiting-box', '{}', ?)", (jid, now))
+        try:
+            self.assertEqual(leases.try_acquire(B, 7, "job 7"), "granted")
+            self.assertEqual(leases.try_acquire(B, 8, "job 8"), "waiting")
+            r = leases.acquire(B, "sess-a", "debug", 30, 0)
+            self.assertFalse(r["granted"])
+            self.assertEqual((r["place_in_line"], r["ahead"], r["held_by"]["holder"]), (2, ["job 8"], "job 7"))
+            leases.release(B, 7)
+            self.assertFalse(leases.acquire(B, "sess-a", "debug", 30, 0)["granted"])   # job 8 was first
+            self.assertEqual(leases.try_acquire(B, 8, "job 8"), "granted")
+            db.conn().execute("UPDATE jobs SET status='done' WHERE id IN (7, 8)")
+            leases.release(B, 8)
+            r = leases.acquire(B, "sess-a", "debug", 30, 0)
+            self.assertTrue(r["granted"])
+            lid = r["lease"]
+            self.assertEqual(leases.acquire(B, "sess-a", "debug")["lease"], lid)
+            self.assertEqual(leases.try_acquire(B, 9, "job 9"), "waiting")
+            with self.assertRaises(ValueError):
+                mcp.power_cycle(B, "test")
+            self.assertEqual(leases.renew(lid, 45)["expires_in_min"], 45)
+            self.assertEqual(mcp.my_leases("sess-a")["leases"][0]["lease"], lid)
+            self.assertFalse(leases.release_lease(lid, attention="oops in dmesg")["released"])
+            self.assertEqual(leases.health(B)[0], "needs_attention")
+            db.conn().execute("UPDATE leases SET expires=? WHERE box=?", (now - 1, B))
+            self.assertEqual(leases.expire(), [])                    # held while it needs attention
+            self.assertEqual(leases.try_acquire(B, 9, "job 9"), "waiting")
+            mcp.clear_attention(B, "looked at it")
+            self.assertIsNone(leases.get(B))                         # past its time: gone once cleared
+            self.assertEqual(leases.try_acquire(B, 9, "job 9"), "granted")
+            with self.assertRaises(ValueError):
+                leases.renew(lid)
+            with self.assertRaises(ValueError):
+                leases.acquire(B, "", "x")
+            leases.release(B, 9)
+            # an interactive waiter that stops asking loses its place
+            db.conn().execute("INSERT INTO waiters(box, holder, since, seen) VALUES (?,?,?,?)", (B, "gone", now - 999, now - 999))
+            self.assertEqual(leases.line(B), [])
+            # a board held through the old mkdir lock becomes a lease its session can take over
+            db.conn().execute("INSERT INTO leases(box, holder, state, since) VALUES (?,?,?,?)",
+                              (B, "legacy: sess-b since 12-24", "external", now))
+            m = leases.migrate_mkdir_leases()
+            self.assertEqual((m[0]["box"], m[0]["holder"]), (B, "sess-b since 12-24"))
+            self.assertEqual(leases.renew(m[0]["lease"])["box"], B)
+            leases.release_lease(m[0]["lease"])
+        finally:
+            db.conn().execute("DELETE FROM leases")
+            db.conn().execute("DELETE FROM waiters")
+            db.conn().execute("DELETE FROM jobs WHERE id IN (7, 8, 9)")
+            leases.set_health(B, "ok")
 
     def test_mcp_list(self):
         from lab import mcp

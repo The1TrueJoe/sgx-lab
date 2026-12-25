@@ -30,7 +30,7 @@ def list_boxes():
         pl = {k: inventory.conf(b, k).get("plugin") for k in ("discovery", "transport", "power", "board")}
         out.append({"box": n, "core": b["core"], "soc": b["soc"], "ip": row.get("ip"),
                     "health": row.get("health", "ok"), "note": row.get("note"),
-                    "lease": lease and {k: lease[k] for k in ("job_id", "holder", "state")},
+                    "lease": leases._desc(lease, time.time()), "line": leases.line(n),
                     "plugins": pl, "suites": sorted(b["suites"]), "sources": sorted(b["sources"])})
     return out
 
@@ -119,13 +119,14 @@ def cancel_job(job):
     return {"job": job, "status": "cancelling"}
 
 
-def power_cycle(box, reason):
-    """An explicit action: allowed only where the power plugin's own config allows it, and never while a
-    session or another job holds the board."""
+def power_cycle(box, reason, lease=None):
+    """An explicit action: allowed only where the power plugin's own config allows it, never while a job
+    runs on the board, and while a session holds it only by that session (its lease id)."""
     b = inventory.box(box)
-    lease = leases.get(box)
-    if lease and lease["state"] == "external":
-        raise ValueError(f"{box} is held by a session ({lease['holder']}): not cycling it")
+    cur = leases.get(box)
+    if cur and cur["kind"] == "interactive" and cur["lease_id"] != lease:
+        raise ValueError(f"{box} is held by {cur['holder']}: only that lease may cycle it")
+    lease = cur
     if lease and lease.get("job_id"):
         j = db.one("SELECT status FROM jobs WHERE id=?", lease["job_id"])
         if j and j["status"] in ("running", "cancelling"):
@@ -140,7 +141,24 @@ def clear_attention(box, note):
         j = db.one("SELECT status FROM jobs WHERE id=?", lease["job_id"])
         if j and j["status"] not in service.ACTIVE:
             leases.release(box, lease["job_id"])
+    leases.expire()     # a session's lease past its time goes now that the board is ok
     return box_status(box, live=False)
+
+
+def acquire_board(box, holder, purpose="", ttl_min=60, wait_s=0):
+    return leases.acquire(box, holder, purpose, ttl_min, wait_s)
+
+
+def renew_board(lease, ttl_min=None):
+    return leases.renew(lease, ttl_min)
+
+
+def release_board(lease, attention=None):
+    return leases.release_lease(lease, attention)
+
+
+def my_leases(holder=None):
+    return leases.mine(holder)
 
 
 def wear_report(box=None):
@@ -190,7 +208,7 @@ def lab_health():
             "reporter": CFG.get("reporter"), "live_cores": CFG.get("live_cores"),
             "github_token": __import__("lab.github", fromlist=["token_expiry"]).token_expiry(),
             "plugins": __import__("lab.plugins", fromlist=["available"]).available(),
-            "bridge_last_sync_age_s": round(time.time() - db.gh_get("bridge-last-sync")) if db.gh_get("bridge-last-sync") else None,
+            "leases": leases.mine(),
             "active_jobs": db.q("SELECT id, type, box, status, phase FROM jobs WHERE status IN "
                                 "('queued','resolving','waiting-box','running','cancelling')")}
 
@@ -211,15 +229,26 @@ TOOLS = {
     "job_logs": (job_logs, "Tail of a job's logs: which=lab|board|dmesg|dmesg-before|events|files or a file path "
                  "under the job dir (out/gles3-cand/failures.csv...).", {**S(job=INT, which=STR, tail=INT), "required": ["job"]}),
     "cancel_job": (cancel_job, "Cancel a queued or running job (the board script is killed).", {**S(job=INT), "required": ["job"]}),
+    "acquire_board": (acquire_board, "Take a board for this session: one lease per board, in one first-come line "
+                      "with lab jobs. holder = this session's name; purpose = what you will do; ttl_min (default 60, "
+                      "max 720): the lease expires unless renewed; wait_s (max 600) waits in line. Returns the lease "
+                      "id, or who holds the board and your place in line (ask again within 150 s to keep it).",
+                      {**S(box=STR, holder=STR, purpose=STR, ttl_min=INT, wait_s=INT), "required": ["box", "holder", "purpose"]}),
+    "renew_board": (renew_board, "Extend a lease by its ttl (or ttl_min). Renew well before it runs out.",
+                    {**S(lease=STR, ttl_min=INT), "required": ["lease"]}),
+    "release_board": (release_board, "Give the board back. On an oops, a wedge or a board that does not come back, "
+                      "pass attention=<what happened> instead: the board stays held (needs_attention) until a human "
+                      "clears it. Never reboot -f or sysrq it.", {**S(lease=STR, attention=STR), "required": ["lease"]}),
+    "my_leases": (my_leases, "Interactive leases and places in line, for one holder or all.", S(holder=STR)),
     "power_cycle": (power_cycle, "Power-cycle a board through its power plugin. Refused unless the site's plug list "
-                    "allows that plug for that board, and while a session or a running job holds the board.",
-                    {**S(box=STR, reason=STR), "required": ["box", "reason"]}),
+                    "allows that plug for that board, while a job runs on it, and while a session holds it unless "
+                    "lease is that session's.", {**S(box=STR, reason=STR, lease=STR), "required": ["box", "reason"]}),
     "clear_attention": (clear_attention, "After a human looked at a board marked needs_attention: mark it ok and drop "
                         "the dead job's lease.", {**S(box=STR, note=STR), "required": ["box", "note"]}),
     "wear_report": (wear_report, "Flash wear: budget, eMMC life fields where exposed, bytes written and charged per job.", S(box=STR)),
     "results_diff": (results_diff, "Gate details (kind=regressions|fixes|flaky|changed), or compare two jobs' candidate "
                      "results.", {**S(job=INT, other=INT, kind=STR, limit=INT), "required": ["job"]}),
-    "lab_health": (lab_health, "Service heartbeat, poller state, reporter, plugins, lock bridge, active jobs.", S()),
+    "lab_health": (lab_health, "Service heartbeat, poller, reporter, token expiry, plugins, session leases, active jobs.", S()),
 }
 
 
@@ -230,7 +259,8 @@ def handle(msg):
         return {"protocolVersion": v if v in VERSIONS else VERSIONS[0], "capabilities": {"tools": {}},
                 "serverInfo": {"name": "sgx-lab", "version": "0.2.0"},
                 "instructions": "sgx-lab runs powervr_sgx board tests (gate, bench, smoke, custom) on the lab's boards. "
-                                "Queue jobs instead of ssh-ing to boards; poll job_status sparingly (every few minutes)."}
+                                "Queue jobs instead of ssh-ing to boards; to work on a board yourself, acquire_board first, "
+                                "renew it while you work and release it when done. Poll sparingly (every few minutes)."}
     if m == "ping":
         return {}
     if m == "tools/list":

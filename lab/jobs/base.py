@@ -144,7 +144,7 @@ class Job:
         return res
 
     def last_busy(self):
-        """When the board last finished other work: a lab job, or a session holding its legacy lock."""
+        """When the board last finished other work: a lab job, or a session's lease (boxes.legacy_busy)."""
         r = db.one("SELECT MAX(finished) AS t FROM jobs WHERE box=? AND id!=?", self.b["name"], self.id)
         x = db.one("SELECT legacy_busy AS t FROM boxes WHERE name=?", self.b["name"])
         return max([v["t"] for v in (r, x) if v and v["t"]] or [0])

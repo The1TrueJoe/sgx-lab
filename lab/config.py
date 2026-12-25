@@ -28,7 +28,6 @@ DEFAULTS = {
     "reporter": "dry-run",       # github-status once a token is stored
     "github_token_expires": None,  # "YYYY-MM-DD": fallback until GitHub's own expiry header has been seen
     "token_warn_days": 14,
-    "bridge_legacy_locks": False,
     "private_words": [],         # never in public text (local board names, project names, hostnames)
 }
 

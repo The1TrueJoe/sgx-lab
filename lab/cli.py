@@ -51,7 +51,14 @@ def main(argv=None):
     cl = sp.add_parser("clear")
     cl.add_argument("box")
     cl.add_argument("note")
-    sp.add_parser("bridge-sync", help="Mac lock bridge: JSON state on stdin, actions on stdout")
+    ls = sp.add_parser("lease", help="take, renew, release or list a board lease (the MCP's acquire_board ...)")
+    ls.add_argument("op", choices=["acquire", "renew", "release", "list"])
+    ls.add_argument("target", nargs="?", help="acquire: the box; renew/release: the lease id")
+    ls.add_argument("--holder", help="this session's name")
+    ls.add_argument("--purpose", default="")
+    ls.add_argument("--ttl", type=int, help="minutes (default 60)")
+    ls.add_argument("--wait", type=int, default=0, help="seconds to wait in line (max 600)")
+    ls.add_argument("--attention", help="release: mark the board needs_attention (oops, wedge) instead")
     sp.add_parser("health")
     a = ap.parse_args(argv)
 
@@ -139,9 +146,25 @@ def main(argv=None):
     elif a.cmd == "clear":
         from . import mcp
         print(json.dumps(mcp.clear_attention(a.box, a.note), indent=1, default=str))
-    elif a.cmd == "bridge-sync":
+    elif a.cmd == "lease":
         from . import leases
-        print(json.dumps(leases.bridge_sync(json.load(sys.stdin))))
+        if a.op in ("acquire", "renew", "release") and not a.target:
+            ap.error(f"lease {a.op} needs {'a box' if a.op == 'acquire' else 'a lease id'}")
+        try:
+            if a.op == "acquire":
+                r = leases.acquire(a.target, a.holder, a.purpose, a.ttl or 60, a.wait)
+            elif a.op == "renew":
+                r = leases.renew(a.target, a.ttl)
+            elif a.op == "release":
+                r = leases.release_lease(a.target, a.attention)
+            else:
+                r = leases.mine(a.holder)
+        except (ValueError, KeyError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            sys.exit(2)
+        print(json.dumps(r, indent=1, default=str))
+        if a.op == "acquire" and not r.get("granted"):
+            sys.exit(3)
     elif a.cmd == "health":
         from . import mcp
         print(json.dumps(mcp.lab_health(), indent=1, default=str))

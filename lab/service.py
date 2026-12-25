@@ -140,8 +140,9 @@ def tick():
             t.start()
             continue
         if row["status"] == "waiting-box" and jid not in _threads:
-            mine = db.one("SELECT * FROM leases WHERE job_id=? AND state!='external'", jid)
+            mine = db.one("SELECT * FROM leases WHERE job_id=?", jid)
             cands = [inventory.box(mine["box"])] if mine else _candidates(row)
+            held = []
             for b in cands:
                 st = leases.try_acquire(b["name"], jid, f"sgx-lab job {jid} ({row['type']})")
                 if st == "granted":
@@ -153,14 +154,14 @@ def tick():
                     _threads[jid] = t
                     t.start()
                     break
-                if st == "pending-legacy":
-                    leases.unwait(jid)
-                    db.conn().execute("UPDATE jobs SET phase=? WHERE id=?",
-                                      (f"taking the old lock on {b['name']} (Mac bridge)", jid))
-                    break
-                if st == "waiting":
-                    db.conn().execute("UPDATE jobs SET phase=? WHERE id=?",
-                                      (f"in line for {b['name']} (held by a session)", jid))
+                l = leases.get(b["name"])
+                why = l["holder"][:60] if l else ("needs attention" if leases.health(b["name"])[0] != "ok"
+                                                  else "others first in line")
+                held.append(f"{b['name']} ({why})")
+            else:
+                if held:
+                    db.conn().execute("UPDATE jobs SET phase=? WHERE id=?", ("in line for " + ", ".join(held), jid))
+    leases.expire()
     for jid, t in list(_threads.items()):
         if not t.is_alive():
             del _threads[jid]
@@ -178,6 +179,8 @@ def recover():
 def serve():
     from . import poller
     recover()
+    for m in leases.migrate_mkdir_leases():
+        print(f"mkdir-lock hold on {m['box']} is now lease {m['lease']} ({m['holder']})", flush=True)
     httpd.start()
     threading.Thread(target=poller.loop, name="poller", daemon=True).start()
     db.event("sgx-lab service started")

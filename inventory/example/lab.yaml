@@ -10,5 +10,4 @@ live_cores: []                 # add a core once it has run end to end
 reporter: dry-run              # github-status once the github-token secret is stored
 http_port: 8545
 http_allow: [192.0.2.0/24, 127.0.0.0/8]
-bridge_legacy_locks: false
 private_words: [my-house-name, my-lab-host]   # never in public text

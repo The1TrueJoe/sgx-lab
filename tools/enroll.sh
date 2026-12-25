@@ -1,16 +1,15 @@
 #!/bin/sh
-# enroll.sh BOARD LOCK: add the lab's ssh public key to BOARD's root authorized_keys, from the machine
-# whose key the boards already accept. Only while LOCK is held by the lab (or FORCE=1 when the board's
-# owner says so). One small write to the board's root filesystem, once.
+# enroll.sh BOARD LEASE: add the lab's ssh public key to BOARD's root authorized_keys, from a machine whose
+# key the board already accepts. LEASE is your lab lease on BOARD (sgx-lab lease acquire BOARD ...), or
+# FORCE=1 when the board's owner says so. One small write to the board's root filesystem, once.
 set -eu
-B=$1 lk=$2
-L=${SGXLAB_LOCKS:?set SGXLAB_LOCKS}
+B=$1 L=${2:-}
 LAB=${SGXLAB_SSH:?set SGXLAB_SSH}
 APP=${SGXLAB_APP:-/srv/sgx-lab/app}
-case $lk in *.lock) ;; *) echo "bad lock name"; exit 2 ;; esac
-case $lk in */*) echo "bad lock name"; exit 2 ;; esac
+case $B$L in *[!A-Za-z0-9_.-]*) echo "bad board or lease name"; exit 2 ;; esac
 if [ "${FORCE:-}" != 1 ]; then
-	grep -q '^sgx-lab job' "$L/$lk/owner" 2>/dev/null || { echo "$lk is not held by the lab: not touching $B"; exit 1; }
+	ssh -o BatchMode=yes "$LAB" "$APP/bin/sgx-lab lease list" | grep -A3 "\"lease\": \"$L\"" | grep -q "\"box\": \"$B\"" ||
+		{ echo "$L is not a lease on $B: not touching it"; exit 1; }
 fi
 ip=$(ssh -o BatchMode=yes "$LAB" "$APP/bin/sgx-lab find '$B'")
 case $ip in *[!0-9.]* | "") echo "$B not found: $ip"; exit 1 ;; esac
