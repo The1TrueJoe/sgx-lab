@@ -299,6 +299,14 @@ class T(unittest.TestCase):
         self.assertIn("| piglit | did not run |", report.gate_md(b, res))
         self.assertEqual(report.description("gate", res, "done"), "did not run: piglit")
 
+    def test_bench_md_rounds_medians(self):
+        b = inventory.box("ce5300-a")
+        res = {"metrics": {"micro-fill": {"base": 466.45, "cand": 466.45 + 1.0000000000000568, "delta_pct": 0.2,
+                                          "noise_pct": 1.2, "n_base": 6, "n_cand": 6, "verdict": "same"}}}
+        md = report.bench_md(b, res)
+        self.assertIn("| 466.45 | 467.45 |", md)
+        self.assertNotIn("0000", md)
+
 
 if __name__ == "__main__":
     unittest.main()

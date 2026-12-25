@@ -55,5 +55,6 @@ Measured on real jobs:
 
 | Job | Board | Device | Bytes written | Budget | Notes |
 |---|---|---|---|---|---|
+| perf bench, 6 metrics x 6 interleaved rounds, 11 m 21 s | CE5300 board | eMMC | 737,280 raw; ~0 net | 64 MiB | the idle rate predicts ~740 KB for that time |
 | userspace gate, 23 dEQP cases on two kits, 50 s | CE5300 board | eMMC | 3,796,992 raw | 64 MiB | far above the idle average (~54 KB for 50 s), not yet attributed: the board has no per-task I/O accounting; the timeline CSV is there to catch the next one |
 | userspace gate, dEQP GLES2 + GLES3 on two kits, 2 h 56 m | CE5300 board | eMMC | 11,149,312 raw; ~0 net | 64 MiB | the board's services wrote 3.9 MB/h idle (324 KB in 5 min), about 11.4 MB over the job: the job's own writes are within that noise |

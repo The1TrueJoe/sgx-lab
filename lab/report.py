@@ -50,6 +50,10 @@ def _pct(v):
     return f"{v:+.1f}%" if isinstance(v, (int, float)) else "n/a"
 
 
+def _num(v):
+    return f"{v:.6g}" if isinstance(v, float) else str(v)
+
+
 def _sha(res, side):
     return (res.get("builds", {}).get(side, {}).get("sha") or "?")[:8]
 
@@ -84,7 +88,7 @@ def bench_md(b, res):
              f"`{_sha(res, 'cand')}`, interleaved rounds:", "",
              "| Metric | Base | Candidate | Change | Noise | Verdict |", "|---|---|---|---|---|---|"]
     for m, v in res.get("metrics", {}).items():
-        lines.append(f"| {m} | {v.get('base')} | {v.get('cand')} | {_pct(v.get('delta_pct'))} | "
+        lines.append(f"| {m} | {_num(v.get('base'))} | {_num(v.get('cand'))} | {_pct(v.get('delta_pct'))} | "
                      f"±{v.get('noise_pct', 0)}% (n={v.get('n_base', 0)}/{v.get('n_cand', 0)}) | {v['verdict']} |")
     lines += ["", "Medians; a change counts only beyond max(2%, 3× the noise). Higher is better except `-ms`."]
     return "\n".join(lines)
