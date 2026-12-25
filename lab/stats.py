@@ -38,4 +38,6 @@ def compare(base, cand, higher_is_better=True, min_pct=2.0, k=3.0):
         v = "same"
     return {"verdict": v, "base": mb, "cand": mc, "delta_pct": round(delta, 2), "noise_pct": round(noise, 2),
             "threshold_pct": round(thr, 2), "n_base": len(base), "n_cand": len(cand),
-            "spread_base": round(iqr(base), 3), "spread_cand": round(iqr(cand), 3)}
+            "spread_base": round(iqr(base), 3), "spread_cand": round(iqr(cand), 3),
+            "range_base": [min(base), max(base)], "range_cand": [min(cand), max(cand)],
+            "values_base": base, "values_cand": cand}

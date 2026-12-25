@@ -36,6 +36,10 @@ class Suite(Plugin):
     def env(self, job, kits):
         return {}
 
+    def stage(self, job):
+        """[(local file, name under the job's apps/ dir)] to push to the board."""
+        return []
+
     def parse(self, out, kits):
         return {}
 
@@ -176,13 +180,67 @@ class Glmark2(MetricSuite):
         return e
 
 
+def app_script(name):
+    """apps/<name>.sh: the site's own dir (next to its inventory) first, then the ones that ship with the lab."""
+    import re
+    from ..config import CFG, APP
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+        raise ValueError(f"app name {name!r}: letters, digits, . _ - only")
+    for d in (os.path.join(os.path.dirname(CFG["inventory_dir"].rstrip("/")), "apps"),
+              os.path.join(APP, "lab", "box", "apps")):
+        p = os.path.join(d, f"{name}.sh")
+        if os.path.isfile(p):
+            return p
+    raise ValueError(f"no app script apps/{name}.sh (site apps dir or lab/box/apps)")
+
+
+class AppSuite(MetricSuite):
+    """Metric suites that run app scripts (apps/<name>.sh, each printing "fps <n>")."""
+    def names(self, job):
+        return list(job.params.get("apps") or self.conf.get("apps", []))
+
+    def stage(self, job):
+        return [(app_script(n), f"{n}.sh") for n in self.names(job)]
+
+
 @register("suite", "app-fps")
-class AppFps(MetricSuite):
-    """App FPS: scripts the maintainer stages in apps/ (each prints "fps <n>"). conf: apps [names]."""
+class AppFps(AppSuite):
+    """App FPS on the board itself, on the kit's libraries (scripts print "fps <n>"). conf: apps [names]."""
     part = "app-fps"
 
     def env(self, job, kits):
-        return {"APPS": " ".join(job.params.get("apps") or self.conf.get("apps", []))}
+        return {"APPS": " ".join(self.names(job))}
+
+
+@register("suite", "x-apps")
+class XApps(AppSuite):
+    """Apps on a desktop: Xorg (modesetting + glamor) on each kit in a chroot, one app script at a time,
+    rounds alternating base and candidate. A script runs in the chroot with DISPLAY, KIT (the kit dir), JOB,
+    SECS (the measuring window) and prints "fps <n>". conf: chroot; apps [names]; source (the board's source
+    role for the GL kit, e.g. a .deb; default the userspace kit); drm_driver; connector; edid; secs (60,
+    job param app_secs overrides); env {extra env for the apps}."""
+    part = "x-apps"
+
+    def rig_check(self):
+        r = self.conf["chroot"].rstrip("/")
+        return super().rig_check() or [f"{r}/usr/lib/xorg/Xorg"] + ([self.conf["edid"]] if self.conf.get("edid") else [])
+
+    def rig_dirs(self):
+        return list(self.conf.get("rig_dirs") or [self.conf["chroot"]])
+
+    def stage(self, job):
+        return super().stage(job) + []
+
+    def env(self, job, kits):
+        c = self.conf
+        bad = [f"{k}={v}" for k, v in (c.get("env") or {}).items() if any(ch.isspace() for ch in f"{k}{v}")]
+        if bad:
+            raise ValueError(f"x-apps env values may not hold spaces: {bad}")
+        role = c.get("source", "userspace")
+        return {"ROOT": c["chroot"].rstrip("/"), "XKITDIR": "kit-" if role == "userspace" else f"kit-{role}-",
+                "XAPPS": " ".join(self.names(job)), "XSECS": job.params.get("app_secs", c.get("secs", 60)),
+                "DRM_DRIVER": c.get("drm_driver", ""), "CONNECTOR": c.get("connector", "HDMI-A-1"),
+                "EDID": c.get("edid", ""), "EXTRA_ENV": " ".join(f"{k}={v}" for k, v in (c.get("env") or {}).items())}
 
 
 def parse_bench(out):

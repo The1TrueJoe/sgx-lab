@@ -514,6 +514,39 @@ class T(unittest.TestCase):
         self.assertIn("expired", token_expiry(now=t + 1)["warning"])
         db.conn().execute("DELETE FROM gh WHERE key='token-expires'")
 
+    def test_x_apps_and_ab_bench(self):
+        from lab import mcp
+        from lab.plugins.suites import XApps, app_script
+        apps = os.path.join(os.path.dirname(INV), "apps")
+        os.makedirs(apps, exist_ok=True)
+        with open(os.path.join(apps, "demo.sh"), "w") as f:
+            f.write("echo fps 1\n")
+        self.assertTrue(app_script("demo").endswith("apps/demo.sh"))
+        with self.assertRaises(ValueError):
+            app_script("../etc/passwd")
+        with self.assertRaises(ValueError):
+            app_script("nosuchapp")
+        job = type("J", (), {"params": {"apps": ["demo"], "app_secs": 90}})()
+        x = XApps({"chroot": "/opt/root/", "source": "gl", "drm_driver": "ce5300", "apps": ["a"], "env": {"A": "b"}})
+        e = x.env(job, ["base", "cand"])
+        self.assertEqual((e["ROOT"], e["XKITDIR"], e["XAPPS"], e["XSECS"]), ("/opt/root", "kit-gl-", "demo", 90))
+        self.assertEqual(x.stage(job)[0][1], "demo.sh")
+        with self.assertRaises(ValueError):
+            XApps({"chroot": "/r", "env": {"A": "b c"}}).env(job, [])
+        seen = {}
+        real = mcp.queue_job
+        mcp.queue_job = lambda type, **k: seen.update(type=type, **k) or {"job": 1}
+        try:
+            mcp.ab_bench("0123abc", "9876543210123", box="ce5300-a", rounds=4, apps=["demo"])
+            self.assertEqual((seen["cand_run"], seen["base_sha"], seen["params"]["rounds"], seen["params"]["apps"]),
+                             (9876543210123, "0123abc", 4, ["demo"]))
+            mcp.ab_bench("dev", "0123abc", core="sgx545")
+            self.assertEqual((seen["base_branch"], seen["cand_sha"]), ("dev", "0123abc"))
+            with self.assertRaises(ValueError):
+                mcp.ab_bench("dev", "a branch", core="sgx545")
+        finally:
+            mcp.queue_job = real
+
     def test_rig_dirs_bind_outermost(self):
         from lab.jobs.base import outer_dirs
         from lab.plugins.suites import Deqp, Piglit

@@ -205,7 +205,7 @@ class Job:
             p = self.box.run(f"sh -s {self.bdir}", input=f.read(), timeout=60)
         if p.returncode != 0:
             raise JobFailed(f"board tmpfs: {p.stdout.strip()} {p.stderr.strip()}")
-        for s in ("common.sh", "start.sh", "rig.sh", "quiet.sh"):
+        for s in ("common.sh", "start.sh", "rig.sh", "quiet.sh", "xrun.sh"):
             self.box.push(os.path.join(BOXSCRIPTS, s), f"{self.bdir}/{s}")
         self.log(f"board work dir {self.bdir}: {p.stdout.strip()}; flash budget {self.budget} B")
         self.quiet_rig()

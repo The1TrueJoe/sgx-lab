@@ -13,6 +13,15 @@ class Bench(Job):
         super().__init__(row, b)
         self.quiet_wanted = True
 
+    def stage_apps(self, suites):
+        files = [f for _, s in suites for f in s.stage(self)]
+        if not files:
+            return
+        self.box.run(f"mkdir -p {self.bdir}/apps", timeout=30)
+        for local, name in files:
+            self.box.push(local, f"{self.bdir}/apps/{name}")
+        self.log(f"apps staged: {' '.join(n for _, n in files)}")
+
     def suites(self):
         want = self.params.get("suites")
         s = [x for x in inventory.suites_of(self.b, "metrics") if not want or x[0] in want]
@@ -21,7 +30,8 @@ class Bench(Job):
         return s
 
     def resolve(self):
-        self.builds = builds.resolve_userspace(self)
+        roles = [x.conf["source"] for _, x in self.suites() if x.conf.get("source")]
+        self.builds = builds.resolve_userspace(self, roles=roles)
 
     def execute(self):
         suites = self.suites()
@@ -29,6 +39,7 @@ class Bench(Job):
         self.check_rig(suites)
         self.prepare()
         builds.push(self, self.builds)
+        self.stage_apps(suites)
         self.bp.release_gpu(self)
         self.phase("run-bench")
         env = {"KITS": "base cand", "ROUNDS": self.params.get("rounds", 6), "SECS": self.params.get("secs", 5),

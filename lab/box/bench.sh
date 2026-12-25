@@ -1,7 +1,8 @@
 #!/bin/sh
 # bench.sh JOBDIR: interleaved rounds, ABBA order (base cand cand base ...), one GPU user at a time.
 # Lines "R<round> <kit> <metric> <value>" to $D/out/bench.txt.
-# Env: KITS ROUNDS SECS PARTS (sgx-bench glmark2 app-fps) GLMARK GLMARK_ARGS APPS.
+# Env: KITS ROUNDS SECS PARTS (sgx-bench glmark2 app-fps x-apps) GLMARK GLMARK_ARGS APPS; x-apps: ROOT XKITDIR
+# XAPPS XSECS DRM_DRIVER CONNECTOR EDID EXTRA_ENV (apps/<name>.sh run in the chroot under Xorg on each kit).
 D=$1; . "$D/env"; . "$D/common.sh"
 if [ "${QUIET_CHRT:-0}" -gt 0 ] && [ -z "$QUIET_IN" ]; then # bench_quiet chrt: re-run under SCHED_FIFO
 	export QUIET_IN=1
@@ -12,6 +13,11 @@ set -- $KITS; A=$1 B=$2
 T0=$(dmesg | grep -c 'job timed out')
 med() { sort -n | awk '{a[NR]=$1} END {if (NR) print (NR % 2) ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2}'; }
 has() { case " ${PARTS:-sgx-bench glmark2 app-fps} " in *" $1 "*) return 0 ;; esac; return 1; }
+if has x-apps; then
+	. "$D/xrun.sh"
+	trap 'xcleanup; exit 143' TERM INT
+	xsetup || exit 3
+fi
 one() { # one ROUND KIT
 	r=$1 k=$2 L="$D/kit-$k/lib" T="$D/kit-$k/tests" o="$D/out/bench.txt"
 	export LD_LIBRARY_PATH=$L EGL_PLATFORM=surfaceless
@@ -26,8 +32,19 @@ one() { # one ROUND KIT
 	if has glmark2 && [ -n "$GLMARK" ] && command -v "$GLMARK" >/dev/null 2>&1; then
 		to 600 "$GLMARK" ${GLMARK_ARGS:---off-screen -s 720x480} 2>&1 | awk -v p="R$r $k" '/glmark2 Score/ {print p, "glmark2", $NF}' >> "$o"
 	fi
-	has app-fps && for app in $APPS; do [ -x "$D/apps/$app" ] && to 300 sh "$D/apps/$app" "$L" | awk -v p="R$r $k" '/^fps / {print p, "app-'"$app"'", $2}' >> "$o"; done
+	has app-fps && for app in $APPS; do [ -f "$D/apps/$app.sh" ] && to 300 sh "$D/apps/$app.sh" "$L" | awk -v p="R$r $k" '/^fps / {print p, "app-'"$app"'", $2}' >> "$o"; done
 	unset LD_LIBRARY_PATH EGL_PLATFORM
+	if has x-apps; then
+		xstart "$XKITDIR" "$k" "R$r-$k" || { xcleanup; exit 3; }
+		for app in $XAPPS; do
+			[ -f "$D/apps/$app.sh" ] || { echo "no app script $app"; continue; }
+			# shellcheck disable=SC2086
+			to $((${XSECS:-60} * 4 + 120)) chroot "$R" /usr/bin/env $GENV LD_LIBRARY_PATH="$K/lib" DISPLAY=:0 KIT="$K" JOB="$D" \
+				SECS="${XSECS:-60}" APP="$app" PATH=/usr/local/bin:/usr/bin:/bin $EXTRA_ENV sh "$D/apps/$app.sh" 2>&1 < /dev/null |
+				tee -a "$D/out/x-$app-$k.log" | awk -v p="R$r $k" -v a="$app" '/^fps / {print p, "x-" a, $2}' >> "$o"
+		done
+		xstop
+	fi
 }
 echo "== bench start $(date -u +%T) $(uname -r) $(rs)"
 : > "$D/out/bench.txt"
@@ -39,5 +56,6 @@ while [ $r -le "${ROUNDS:-5}" ]; do
 	[ "$(bad)" -gt 0 ] && { echo "STOP: oops"; dmesg > "$D/out/dmesg-oops.txt"; exit 70; }
 	r=$((r + 1))
 done
+has x-apps && xcleanup
 echo "timeouts $(($(dmesg | grep -c 'job timed out') - T0))"
 echo "== bench end $(date -u +%T) $(rs)"

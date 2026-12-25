@@ -34,6 +34,17 @@ def main(argv=None):
     q.add_argument("--cand-run", type=int)
     q.add_argument("--base-run", type=int)
     q.add_argument("--params", default="{}")
+    ab = sp.add_parser("ab", help="A/B bench of two CI builds (SHA, run id, or base branch) in one boot")
+    ab.add_argument("base")
+    ab.add_argument("cand")
+    ab.add_argument("--box")
+    ab.add_argument("--core")
+    ab.add_argument("--rounds", type=int, default=6)
+    ab.add_argument("--secs", type=int, default=5)
+    ab.add_argument("--suites", help="comma list: sgx-bench,glmark2,x-apps,...")
+    ab.add_argument("--apps", help="comma list of app names for x-apps")
+    rp = sp.add_parser("report", help="a finished bench job as a table")
+    rp.add_argument("id", type=int)
     j = sp.add_parser("jobs")
     j.add_argument("-n", type=int, default=20)
     js = sp.add_parser("job")
@@ -147,6 +158,15 @@ def main(argv=None):
     elif a.cmd == "clear":
         from . import mcp
         print(json.dumps(mcp.clear_attention(a.box, a.note), indent=1, default=str))
+    elif a.cmd == "ab":
+        from . import mcp
+        r = mcp.ab_bench(a.base, a.cand, box=a.box, core=a.core, rounds=a.rounds, secs=a.secs,
+                         suites=a.suites.split(",") if a.suites else None, apps=a.apps.split(",") if a.apps else None,
+                         requester="cli")
+        print(r)
+    elif a.cmd == "report":
+        from . import mcp
+        print(json.dumps(mcp.bench_report(a.id), indent=1, default=str))
     elif a.cmd == "lease":
         from . import leases
         if a.op in ("acquire", "renew", "release", "show") and not a.target:

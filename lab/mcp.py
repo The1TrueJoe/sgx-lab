@@ -1,6 +1,7 @@
 """MCP server (stdio, newline-delimited JSON-RPC 2.0) for Claude Code. Runs on the lab host as sgxlab,
 started over ssh from the Mac. Reads/writes the lab db; the service does the work."""
 import json
+import re
 import os
 import sys
 import time
@@ -73,6 +74,47 @@ def queue_job(type, core=None, box=None, pr=None, cand_sha=None, cand_run=None, 
         from .report import context
         ctx = context(type, core or inventory.box(box)["core"])
     return {"job": service.queue(type, core=core, box=box, params=p, requester=requester, pr=pr, sha=sha, context=ctx)}
+
+
+def ab_bench(base, cand, box=None, core=None, rounds=6, secs=5, suites=None, apps=None, params=None, requester="mcp"):
+    """A/B bench of any two builds in one boot, rounds alternating ABBA. base and cand each name a CI build:
+    a commit SHA (its mesa-debian.yml run), a run id (digits), or `dev`/`main`-style branch name (base only:
+    the latest good run). Not tied to a PR; nothing is posted unless params.post_status."""
+    p = dict(params or {}, rounds=int(rounds), secs=int(secs))
+    if suites:
+        p["suites"] = list(suites)
+    if apps:
+        p["apps"] = list(apps)
+    args = {}
+    for side, v in (("base", base), ("cand", cand)):
+        v = str(v)
+        if v.isdigit() and len(v) > 8:
+            args[f"{side}_run"] = int(v)
+        elif re.fullmatch(r"[0-9a-f]{7,40}", v):
+            args[f"{side}_sha"] = v
+        elif side == "base" and re.fullmatch(r"[\w./-]+", v):
+            args["base_branch"] = v
+        else:
+            raise ValueError(f"{side}: give a commit SHA, a run id{' or a branch' if side == 'base' else ''}")
+    return queue_job("bench", core=core, box=box, params=p, requester=requester, **args)
+
+
+def bench_report(job, spread=True):
+    """A finished bench as a table: per metric the base and candidate medians, the change, the spread (min to
+    max over the rounds) and the verdict."""
+    r = _job(job)
+    res = json.loads(r["result"]) if isinstance(r.get("result"), str) else (r.get("result") or {})
+    if not res.get("metrics"):
+        return {"job": job, "status": r["status"], "error": r.get("error"), "note": "no metrics yet"}
+    rows = []
+    for m, v in res["metrics"].items():
+        rows.append({"metric": m, "base": v.get("base"), "cand": v.get("cand"), "change_pct": v.get("delta_pct"),
+                     "noise_pct": v.get("noise_pct"), "n": [v.get("n_base"), v.get("n_cand")],
+                     **({"range_base": v.get("range_base"), "range_cand": v.get("range_cand")} if spread else {}),
+                     "verdict": v["verdict"]})
+    return {"job": job, "status": r["status"], "builds": res.get("builds"), "quiet": res.get("quiet"),
+            "rounds": rows[0]["n"][0] if rows else 0, "metrics": rows,
+            "rule": "medians; a change counts beyond max(2%, 3x noise); noise = 1.4826 x MAD"}
 
 
 def job_status(job):
@@ -224,6 +266,14 @@ TOOLS = {
                   "runs {role: {base, cand}}, post_status (bool). Give core (sgx545...) or box.",
                   {**S(type=STR, core=STR, box=STR, pr=INT, cand_sha=STR, cand_run=INT, base_sha=STR, base_run=INT,
                        base_branch=STR, params=OBJ, requester=STR), "required": ["type"]}),
+    "ab_bench": (ab_bench, "A/B bench of any two CI builds in one boot (alternating rounds), medians and spread. "
+                 "base/cand: a commit SHA, a run id, or (base) a branch like dev. box or core; rounds (6), secs (5), "
+                 "suites (sgx-bench, glmark2, x-apps...), apps (names for x-apps/app-fps), params. Not tied to a PR. "
+                 "Read it with bench_report.", {**S(base=STR, cand=STR, box=STR, core=STR, rounds=INT, secs=INT,
+                 suites={"type": "array", "items": STR}, apps={"type": "array", "items": STR}, params=OBJ,
+                 requester=STR), "required": ["base", "cand"]}),
+    "bench_report": (bench_report, "A finished bench job as a table: medians, change, spread (min to max), verdict "
+                     "per metric.", {**S(job=INT, spread={"type": "boolean"}), "required": ["job"]}),
     "job_status": (job_status, "A job: status, phase, params, result, latest events.", {**S(job=INT), "required": ["job"]}),
     "list_jobs": (list_jobs, "Recent jobs, newest first.", S(limit=INT, status=STR)),
     "job_logs": (job_logs, "Tail of a job's logs: which=lab|board|dmesg|dmesg-before|events|files or a file path "
