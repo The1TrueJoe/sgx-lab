@@ -13,6 +13,11 @@ class GitHubError(Exception):
     pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
 class GH:
     def __init__(self, token=None):
         self.token = token or secrets.get("github-token")
@@ -60,12 +65,20 @@ class GH:
         return self.req("GET", path)
 
     def download(self, url, dest, timeout=600):
-        """Artifact zip download (follows the redirect to blob storage)."""
+        """Artifact zip download. GitHub answers with a redirect to signed blob storage, which refuses a
+        request that still carries the token (urllib forwards it): follow it by hand, without the token."""
         r = urllib.request.Request(url)
         r.add_header("Authorization", f"Bearer {self.token}")
         r.add_header("Accept", "application/vnd.github+json")
         r.add_header("User-Agent", "sgx-lab")
-        with urllib.request.urlopen(r, timeout=timeout) as resp, open(dest, "wb") as f:
+        try:
+            resp = urllib.request.build_opener(_NoRedirect).open(r, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code not in (301, 302, 303, 307, 308) or not e.headers.get("Location"):
+                raise GitHubError(f"GET {url}: {e.code}") from e
+            resp = urllib.request.urlopen(urllib.request.Request(e.headers["Location"],
+                                                                 headers={"User-Agent": "sgx-lab"}), timeout=timeout)
+        with resp, open(dest, "wb") as f:
             while True:
                 c = resp.read(1 << 20)
                 if not c:
