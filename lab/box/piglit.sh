@@ -6,6 +6,7 @@ D=$1; . "$D/env"; . "$D/common.sh"
 B0=$(bad)
 echo "== start $(date -u +%T) $(uname -r) $(rs)"
 run() { # run KIT TAG [include-regex-file]
+	kit_use kit-$1 || return 1
 	inc="-t ${FILTER:-.}"
 	[ -n "$3" ] && inc=$(sed 's/.*/-t &/' "$3" | tr '\n' ' ')
 	PF=${PIGLIT_FOLDER:-$PIGLIT}

@@ -6,6 +6,7 @@ B0=$(bad)
 echo "== start $(date -u +%T) $(uname -r) $(rs)"
 for k in $KITS; do echo "kit $k: $(cat $D/kit-$k/HEAD 2>/dev/null)"; done
 run() { # run KIT MOD CASEFILE TAG
+	kit_use kit-$1 || return 1
 	cd "$DEQP" && env SGX_DEBUG=hangabort LD_LIBRARY_PATH="$D/kit-$1/lib" EGL_PLATFORM=surfaceless \
 	  ./deqp-runner run --deqp "./deqp-$2" --caselist "$3" --output "$D/out/$2-$4" --jobs "${JOBS:-3}" \
 	  --tests-per-group 50 --timeout "${TIMEOUT:-60}" -- --deqp-surface-type=pbuffer --deqp-surface-width=256 \

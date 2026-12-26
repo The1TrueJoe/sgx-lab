@@ -20,7 +20,9 @@ from ..plugins.sources import safe_extract_tar
 from ..plugins.transport import BoxGone, NotEnrolled
 
 BOXSCRIPTS = os.path.join(APP, "lab", "box")
-OOPS_RE = "Oops|BUG:|general protection|Call Trace"
+# The kernel's own markers only. A bare "Call trace:" is also the OOM killer's dump_stack, not an oops.
+OOPS_RE = "Oops|BUG:|Unable to handle|Kernel panic|WARNING:.*powervr_sgx"
+OOM_RE = "invoked oom-killer|Out of memory:|oom-kill:"
 
 
 class JobFailed(Exception):
@@ -37,6 +39,15 @@ class FlashBudget(Exception):
 
 class Cancelled(Exception):
     pass
+
+
+class OutOfMemory(Exception):
+    pass
+
+
+def count_matches(text, pattern):
+    """Lines of dmesg text the board's `grep -E pattern` would count."""
+    return sum(1 for l in text.splitlines() if re.search(pattern, l))
 
 
 def jobdir(job_id):
@@ -180,7 +191,10 @@ class Job:
                  + (f"; {self.wear['idle_note']}" if "idle_note" in self.wear else ""))
 
     def oopses(self):
-        return int(self.box.out(f"dmesg | grep -ciE '{OOPS_RE}' || true", timeout=60).strip() or 0)
+        return int(self.box.out(f"dmesg | grep -cE '{OOPS_RE}' || true", timeout=60).strip() or 0)
+
+    def ooms(self):
+        return int(self.box.out(f"dmesg | grep -cE '{OOM_RE}' || true", timeout=60).strip() or 0)
 
     def wait_enrolled(self, secs=900):
         """First lease on a board: the site's enrollment step adds the lab key (docs/operations.md)."""
@@ -211,7 +225,11 @@ class Job:
         self.quiet_rig()
         if self.quiet_wanted:
             self.quiet_env = self.quiet()
+        self.kit_serial = self.small_ram()
+        if self.kit_serial:
+            self.log("small-RAM board: kits unpack one at a time")
         self.oops0 = self.oopses()
+        self.oom0 = self.ooms()
         self.idle_rate()
         self.s0 = self.snapshot("before")
 
@@ -275,7 +293,19 @@ class Job:
                            timeout=60).strip()
         self.log("rig: " + "; ".join(out.splitlines()))
 
+    def small_ram(self):
+        """Inventory small_ram: true, or MemTotal under small_ram_kb (default 1 GB): kits unpack one at a time."""
+        if "small_ram" in self.b:
+            return bool(self.b["small_ram"])
+        try:
+            kb = int(self.box.out("awk '/^MemTotal:/ {print $2}' /proc/meminfo", timeout=30).strip())
+        except (ValueError, RuntimeError, TimeoutError):
+            return False
+        return kb < int(CFG.get("small_ram_kb", 1048576))
+
     def write_env(self, env):
+        if getattr(self, "kit_serial", False):
+            env = dict(env, KIT_SERIAL=1)
         text = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in env.items())
         self.box.run(f"cat > {self.bdir}/env", input=text, timeout=30, check=True)
 
@@ -323,7 +353,7 @@ class Job:
                 raise JobFailed(f"ran over {max_secs // 60} min")
             try:
                 out = self.box.run(f"cat {self.bdir}/status; echo @@; tail -c +{off + 1} {self.bdir}/log; echo @@; "
-                                   f"dmesg | grep -ciE '{OOPS_RE}'; echo @@; cat /proc/diskstats",
+                                   f"echo $(dmesg | grep -cE '{OOPS_RE}') $(dmesg | grep -cE '{OOM_RE}'); echo @@; cat /proc/diskstats",
                                    timeout=60, retries=2).stdout
                 gone = None
             except (BoxGone, TimeoutError) as e:
@@ -336,9 +366,13 @@ class Job:
                 with open(logp, "a") as f:
                     f.write(chunk)
                 off += len(chunk.encode())
-            if int(oo.strip() or "0") > self.oops0:
+            nops, nooms = (oo.split() + ["0", "0"])[:2]
+            if int(nops) > self.oops0:
                 self.kill_board()
                 raise Wedged("kernel oops/BUG in dmesg")
+            if int(nooms) > getattr(self, "oom0", 0):
+                self.kill_board()
+                raise OutOfMemory("OOM on the board")
             w = self.dev_written(base_ds, parse_diskstats(ds)) if base_ds else None
             if w is not None:
                 with open(os.path.join(self.dir, "wear-timeline.csv"), "a") as f:   # when the writes happened
@@ -440,6 +474,10 @@ def run_job(job):
     except Wedged as e:
         wedge(job, str(e))
         return "error", f"board needs attention: {e}"
+    except OutOfMemory as e:
+        job.log(f"STOP: {e}", "error")      # the job failed; the board is fine: no needs_attention
+        job.restore_board()
+        return "error", str(e)
     except FlashBudget as e:
         wedge(job, f"flash budget: {e}", cycle_ok=False)
         return "error", f"board held: {e}"

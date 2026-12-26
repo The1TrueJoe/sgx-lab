@@ -34,6 +34,7 @@ fin() { touch "$T/stop"; [ -n "${W:-}" ] && wait $W 2> /dev/null; echo "== end $
 # dq KIT CASEFILE TAG: results in out/<TAG>/results.csv
 dq() {
 	k=$1 cases=$2 tag=$3; raw=$O/raw-$tag.txt
+	kit_use "$KITDIR$k" || return 1
 	cp "$cases" "$T/left.txt"; : > "$raw"; n=0
 	while [ -s "$T/left.txt" ] && [ $n -lt "${MAX_RESTARTS:-600}" ] && [ ! -e "$T/stop" ]; do
 		n=$((n + 1))

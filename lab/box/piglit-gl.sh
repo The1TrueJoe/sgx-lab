@@ -39,6 +39,7 @@ mkdir -p "$D/cache"
 printf 'Section "Device"\n\tIdentifier "kms"\n\tDriver "modesetting"\n\tOption "kmsdev" "/dev/dri/%s"\n\tOption "AccelMethod" "glamor"\nEndSection\n' "$C" > "$D/xorg.conf"
 # xstart KIT TAG: Xorg on the kit; sets GENV (the kit's GL env) and XP
 xstart() {
+	kit_use "$KITDIR$1" || return 1
 	K=$D/$KITDIR$1 V=mesa
 	[ -e "$K/lib/libEGL_sgx.so.0" ] && V=sgx
 	printf '{"file_format_version":"1.0.0","ICD":{"library_path":"%s/lib/libEGL_%s.so.0"}}\n' "$K" "$V" > "$D/egl-$1.json"
