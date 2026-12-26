@@ -10,7 +10,7 @@ if [ "${QUIET_CHRT:-0}" -gt 0 ] && [ -z "$QUIET_IN" ]; then # bench_quiet chrt: 
 	echo "quiet: chrt -f $QUIET_CHRT refused; normal priority"
 fi
 set -- $KITS; A=$1 B=${2:-}
-T0=$(dmesg | grep -c 'job timed out')
+T0=$(dmesg | grep -c 'job timed out'); B0=$(bad)
 med() { sort -n | awk '{a[NR]=$1} END {if (NR) print (NR % 2) ? a[(NR + 1) / 2] : (a[NR / 2] + a[NR / 2 + 1]) / 2}'; }
 has() { case " ${PARTS:-sgx-bench glmark2 app-fps} " in *" $1 "*) return 0 ;; esac; return 1; }
 if has x-apps; then
@@ -54,7 +54,7 @@ while [ $r -le "${ROUNDS:-5}" ]; do
 	if [ -z "$B" ]; then one $r $A
 	elif [ $((r % 2)) = 1 ]; then one $r $A; one $r $B; else one $r $B; one $r $A; fi
 	echo "== round $r done $(date -u +%T) $(rs)"
-	[ "$(bad)" -gt 0 ] && { echo "STOP: oops"; dmesg > "$D/out/dmesg-oops.txt"; exit 70; }
+	[ "$(bad)" -gt "$B0" ] && { echo "STOP: oops"; dmesg > "$D/out/dmesg-oops.txt"; exit 70; }
 	r=$((r + 1))
 done
 has x-apps && xcleanup

@@ -112,7 +112,8 @@ def bench_report(job, spread=True):
                      "noise_pct": v.get("noise_pct"), "n": [v.get("n_base"), v.get("n_cand")],
                      **({"range_base": v.get("range_base"), "range_cand": v.get("range_cand")} if spread else {}),
                      "verdict": v["verdict"]})
-    return {"job": job, "status": r["status"], "builds": res.get("builds"), "quiet": res.get("quiet"),
+    inc = f"stopped early (rc {res['rc']}): fewer rounds than asked, do not trust the verdicts" if res.get("rc") else None
+    return {"job": job, "status": r["status"], "incomplete": inc, "builds": res.get("builds"), "quiet": res.get("quiet"),
             "rounds": rows[0]["n"][0] if rows else 0, "metrics": rows,
             "rule": "medians; a change counts beyond max(2%, 3x noise); noise = 1.4826 x MAD"}
 
