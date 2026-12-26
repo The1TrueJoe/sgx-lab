@@ -96,6 +96,12 @@ def scan(gh):
     if not (h and h.get("core") and h.get("box") and h.get("repo_src", CFG["repo"])):
         return
     from .service import queue
+    if db.gh_get("history-publish-pending") and points(h["core"]):
+        try:
+            publish(gh)
+            db.gh_set("history-publish-pending", False)
+        except Exception as e:
+            db.gh_set("history-publish-pending", str(e)[:200])
     core, repo, br = h["core"], h.get("repo_src", CFG["repo"]), h.get("branch", "dev")
     busy = db.q("SELECT id FROM jobs WHERE type='bench' AND params LIKE '%\"history\": true%' AND status IN "
                 "('queued','resolving','waiting-box','running','cancelling')")

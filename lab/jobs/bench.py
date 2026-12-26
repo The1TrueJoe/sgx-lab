@@ -61,7 +61,9 @@ class Bench(Job):
                 try:
                     url = history.publish()
                 except Exception as e:
-                    self.log(f"history: publish failed: {e}", "warn")
+                    from .. import db
+                    db.gh_set("history-publish-pending", str(e)[:200])
+                    self.log(f"history: publish failed (retried each poll): {e}", "warn")
             self.result = {"rc": rc, "history": p, "published": url, "quiet": self.quiet_state, "wear": self.wear,
                            "builds": self.params.get("builds", {}), "verdict": "success" if p and rc == 0 else "error"}
             self.cleanup_board()
