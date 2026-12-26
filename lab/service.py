@@ -153,6 +153,8 @@ def tick():
                 # a status never stays pending for ever: give up, a maintainer re-runs it (lab: rerun)
                 finish(jid, "error", error=f"no board free for {CFG.get('wait_box_hours', 8)} h ({row['phase']})")
                 continue
+            if not mine and db.gh_get("drain"):
+                continue                      # sgx-lab drain on: nothing new starts, so a deploy can restart cleanly
             cands = [inventory.box(mine["box"])] if mine else _candidates(row)
             held = []
             for b in cands:

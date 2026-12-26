@@ -34,6 +34,8 @@ def main(argv=None):
     q.add_argument("--cand-run", type=int)
     q.add_argument("--base-run", type=int)
     q.add_argument("--params", default="{}")
+    dr = sp.add_parser("drain", help="on|off|status: start no new job (running ones finish), for a clean restart")
+    dr.add_argument("state", choices=["on", "off", "status"])
     ab = sp.add_parser("ab", help="A/B bench of two CI builds (SHA, run id, or base branch) in one boot")
     ab.add_argument("base")
     ab.add_argument("cand")
@@ -158,6 +160,12 @@ def main(argv=None):
     elif a.cmd == "clear":
         from . import mcp
         print(json.dumps(mcp.clear_attention(a.box, a.note), indent=1, default=str))
+    elif a.cmd == "drain":
+        from . import db
+        if a.state != "status":
+            db.gh_set("drain", a.state == "on")
+        n = db.one("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('running','cancelling')")["n"]
+        print(f"drain {'on' if db.gh_get('drain') else 'off'}; {n} job(s) running")
     elif a.cmd == "ab":
         from . import mcp
         r = mcp.ab_bench(a.base, a.cand, box=a.box, core=a.core, rounds=a.rounds, secs=a.secs,
