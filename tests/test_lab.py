@@ -287,6 +287,20 @@ class T(unittest.TestCase):
         finally:
             CFG["live_cores"], CFG["allow_authors"] = [], []
 
+    def test_pr_run_path_and_shared_run(self):
+        from lab.plugins import sources
+        board = {"sources": {"userspace": {"workflow": "w.yml", "repo": "o/r"}}}
+        gl = sources.GitHubActions({"repo": "o/r", "workflow": "w.yml", "artifact": "gl"}, board=board, role="gl")
+        self.assertEqual(gl.run_id("cand", {"cand_run": 55}), 55)
+        other = sources.GitHubActions({"repo": "o/r", "workflow": "x.yml", "artifact": "k"}, board=board, role="kernel")
+        self.assertIsNone(other.run_id("cand", {"cand_run": 55}))
+
+        class GH:
+            def get(self, path):
+                return {"workflow_runs": [{"id": 9, "path": ".github/workflows/w.yml@refs/pull/7/merge",
+                                           "status": "completed", "conclusion": "success", "head_sha": "a" * 40}]}
+        self.assertEqual(gl._find_run(GH(), "o/r", "w.yml", "cand", None, "a" * 40, {})["id"], 9)
+
     def test_kit_reuse_and_conflict(self):
         from lab.plugins import sources
         self.assertTrue(sources.path_match("mesa/src/a.c", ["mesa/**"]))

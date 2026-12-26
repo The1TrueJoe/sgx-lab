@@ -216,6 +216,10 @@ class GitHubActions(Source):
         r = (p.get("runs") or {}).get(self.role, {}).get(side)
         if r is None and self.role == "userspace":
             r = p.get(f"{side}_run")
+        if r is None and self.board:       # another artifact of the userspace source's workflow: same run
+            us = (self.board.get("sources") or {}).get("userspace") or {}
+            if us.get("workflow") == self.conf.get("workflow") and us.get("repo", CFG["repo"]) == self.conf.get("repo", CFG["repo"]):
+                r = p.get(f"{side}_run")
         return r
 
     def fetch(self, side, p):
@@ -314,7 +318,8 @@ class GitHubActions(Source):
             return gh.get(f"/repos/{repo}/actions/runs/{int(rid)}")
         if sha:
             runs = gh.get(f"/repos/{repo}/actions/runs?head_sha={quote(sha)}&per_page=50").get("workflow_runs", [])
-            mine = [r for r in runs if r["path"].endswith("/" + wf)]
+            # a pull_request run's path is ".github/workflows/<wf>@refs/pull/<n>/merge"
+            mine = [r for r in runs if r["path"].split("@")[0].endswith("/" + wf)]
             if not mine:
                 same = self._same_paths_run(gh, repo, wf, sha, p)
                 if same:
