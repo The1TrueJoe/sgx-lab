@@ -32,7 +32,7 @@ def main():
     if args[:1] == ["--words"]:
         words = [w.strip() for w in open(args[1]) if w.strip() and not w.startswith("#")]
         args = args[2:]
-    files = args or subprocess.run(["git", "ls-files"], capture_output=True, text=True, check=True).stdout.split()
+    files = args or subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], capture_output=True, text=True, check=True).stdout.split()
     wre = re.compile("|".join(rf"(?<![\w-]){re.escape(w)}(?![\w-])" for w in words), re.I) if words else None
     bad = 0
     for f in files:
