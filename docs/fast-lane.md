@@ -28,7 +28,13 @@ Protected paths (lab.yaml `fastlane.protected` replaces the list): `.github/`, `
 `.github/trusted.yml`: `users: [login, ...]`. Read from the base branch, never from the PR. A fork PR by a
 listed author runs on the boards without `lab: approve`; every other fork PR still needs it.
 
+`bench_with_gate: true` in lab.yaml queues the perf job for every PR that gets a gate label, so the verdict
+exists without anyone asking; `lab/<core>-perf` is then informational unless the PR carries `bench: <core>`
+(required-gates only waits for runs a label asks for).
+
 ## What the merge workflow reads
 
-Merge when `lab/fast-lane` is `success` and its description starts with `no review needed`, or when it is
-`success` and the PR has a maintainer approval. Any other state: do nothing.
+The repository's `tools/ci/automerge.py` (powervr_sgx #783 and #784): into `dev`, `lab/fast-lane` is `success`, its
+description starts with `no review needed`, a maintainer's account posted it, the author is a maintainer or in
+`.github/trusted.yml`, and no protected path changed (the same list as `fastlane.PROTECTED`). Any other state:
+the existing rules.
