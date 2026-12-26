@@ -385,6 +385,65 @@ class T(unittest.TestCase):
             media.have, service._fits = real_have, real_fits
             CFG["capture"] = None
 
+    def test_regress_nightly_bisect(self):
+        from lab import regress, history
+        from lab.config import CFG
+        from unittest import mock
+        old = {"sha": "00000000", "date": "2026-12-24T03:00:00Z", "values": {"micro-fill": 480.0, "bigscene-ms": 100.0}}
+        new = {"sha": "aaaaaaaa", "date": "2026-12-25T03:00:00Z", "values": {"micro-fill": 440.0, "bigscene-ms": 100.5}}
+        w = regress.worse(old, new, {"micro-fill": 0.5, "bigscene-ms": 0.5}, {"bigscene-ms"})
+        self.assertEqual(list(w), ["micro-fill"])
+        w = regress.worse(old, {**new, "values": {"micro-fill": 480.0, "bigscene-ms": 110.0}}, {}, {"bigscene-ms"})
+        self.assertEqual(list(w), ["bigscene-ms"])                       # lower-better metric grew
+        shas = ["0" * 40] + [c * 40 for c in "12345"] + ["a" * 40]
+        st = {"commits": shas, "lo": 0, "hi": 6, "mid": None, "steps": []}
+        culprit = 4                                                       # first slow commit
+        while True:
+            kind, v = regress.next_step(st)
+            if kind == "done":
+                break
+            st["mid"] = v
+            regress.apply_verdict(st, v >= culprit)
+        self.assertEqual(v, culprit)
+        self.assertLessEqual(len(st["steps"]), 3)
+
+        CFG["history"] = {"core": "sgx545", "box": "ce5300-a"}
+        CFG["regress"] = {"core": "sgx545", "box": "ce5300-a", "branch": "dev", "repo": "o/r", "hour_utc": 0}
+        db.gh_set("history:sgx545", {"points": [
+            {**old, "spread": {"micro-fill": 1.0}}, {**new, "spread": {"micro-fill": 1.0}},
+            {"sha": "x", "date": "2026-12-23T03:00:00Z", "values": {"micro-fill": 480.0}, "spread": {"micro-fill": 1.0}}]})
+        db.gh_set("regress:sgx545", None)
+        asked, made = [], []
+
+        class GH:
+            def get(self, path):
+                if "/compare/" in path:
+                    return {"commits": [{"sha": c * 40} for c in "12a"]}
+                return [{"number": 9, "title": "speed up", "node_id": "N9"}]
+
+            def req(self, method, path, body=None, **k):
+                made.append((path, body))
+                return {"number": 77} if path.endswith("/issues") else {"data": {"revertPullRequest": {"revertPullRequest": {"number": 78, "url": "u"}}}}
+        try:
+            with mock.patch("lab.mcp.ab_bench", side_effect=lambda *a, **k: asked.append((a[0][:1], a[1][:1])) or 500 + len(asked)):
+                regress.scan(GH())
+                self.assertEqual(asked, [("0", "1")])
+                db.conn().execute("INSERT INTO jobs(id, type, core, status, requester, params, result, created) VALUES(501,'bench','sgx545','done','t','{}',?,1)",
+                                  (json.dumps({"perf": "slower"}),))
+                regress.scan(GH())                                          # job 501 done and slower: culprit is commit 1
+                self.assertEqual(len(asked), 1)
+                paths = [m[0] for m in made]
+                self.assertIn("/repos/o/r/issues", paths)
+                self.assertIn("/graphql", paths)
+                issue = [m[1] for m in made if m[0].endswith("/issues")][0]
+                self.assertIn("111111111111", issue["body"])
+                self.assertIn("Draft revert", issue["body"])
+                done = db.gh_get("regress:sgx545")["done"][0]
+                self.assertEqual((done["culprit"], done["reported"]), ("11111111", {"issue": 77, "revert": 78}))
+        finally:
+            CFG["history"] = CFG["regress"] = None
+            db.gh_set("regress:sgx545", None)
+
     def test_fastlane_decision(self):
         import base64
         from lab import fastlane

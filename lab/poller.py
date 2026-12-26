@@ -10,7 +10,7 @@ PR code never runs on the lab host: jobs fetch CI artifacts (data) and run them 
 import re
 import time
 import traceback
-from . import fastlane, history, media, db, report
+from . import fastlane, regress, history, media, db, report
 from .config import CFG
 from .github import GH, GitHubError, token_expiry
 
@@ -144,6 +144,7 @@ def loop():
                 history.scan(gh)
                 media.scan(gh)
                 fastlane.run(gh)
+                regress.scan(gh)
             except GitHubError:
                 raise
             except Exception:
