@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "stk-config.xml is the game's stock config; its discord_client_id is a public rich-presence app id"
+paths = ['''^lab/box/apps/support/stk-config\.xml$''']
