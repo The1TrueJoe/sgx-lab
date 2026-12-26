@@ -21,6 +21,13 @@ def read_csv(path):
         return {r[0]: r[1] for r in csv.reader(f) if len(r) >= 2 and r[0] != "Test"}
 
 
+def read_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, errors="replace") as f:
+        return [x.rstrip("\n") for x in f if x.strip()]
+
+
 class Suite(Plugin):
     shape = "plain"
     script = None
@@ -152,7 +159,9 @@ class PiglitGL(CaseSuite):
     The kit stays in the job tmpfs, bound into the chroot. conf: chroot; runner, folder, libs (paths inside
     the chroot); source (the board's source role for the GL kit, e.g. one taken from a .deb; default the
     userspace kit); drm_driver; connector; edid (a board file: forces the connector on with no monitor);
-    include [regexes]; profile (gpu); env {extra test env}; jobs; timeout; pass_min."""
+    include [regexes]; profile (gpu); env {extra test env}; jobs; timeout; pass_min. Job params: faults "fail"|"all"
+    runs each such test alone afterwards and counts the GPU fault/reset/timeout lines it causes (result "faults",
+    out/piglit-gl-faults-<kit>.csv); faults_max (300); env, include, filter, jobs (1 for a serial main pass)."""
     script = "piglit-gl.sh"
 
     def rig_check(self):
@@ -178,6 +187,7 @@ class PiglitGL(CaseSuite):
                 "INCLUDE": "\n".join(include), "FILTER": p.get("filter", ""),
                 "JOBS": p.get("jobs", c.get("jobs", 3)), "TIMEOUT": p.get("timeout", c.get("timeout", 120)),
                 "RERUN_MAX": p.get("rerun_max", 200), "PASS_MIN": c.get("pass_min", 120),
+                "FAULTS": {"fail": "fail", "all": "all"}.get(p.get("faults"), ""), "FAULTS_MAX": int(p.get("faults_max", 300)),
                 "DRM_DRIVER": c.get("drm_driver", ""), "CONNECTOR": c.get("connector", "HDMI-A-1"),
                 "EDID": c.get("edid", ""), "EXTRA_ENV": " ".join(f"{k}={v}" for k, v in env.items())}
 
@@ -185,7 +195,15 @@ class PiglitGL(CaseSuite):
         return f"piglit-gl-{kit}"
 
     def parse(self, out, kits, job=None):
-        return super().parse(out, kits, ["piglit-gl"])
+        res = super().parse(out, kits, ["piglit-gl"])
+        faults = {}
+        for k in kits:
+            rows = [r for r in (read_lines(f"{out}/piglit-gl-faults-{k}.csv")) if r.count(",") >= 2]
+            if rows:
+                faults[k] = {r.rsplit(",", 2)[0]: int(r.rsplit(",", 2)[1]) for r in rows}
+        if faults:
+            res["faults"] = faults       # per kit {test: GPU fault lines it caused when run alone}
+        return res
 
 
 class MetricSuite(Suite):

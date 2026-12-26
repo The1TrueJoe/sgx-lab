@@ -3,7 +3,7 @@
 # Each kit stays in the job tmpfs, which is bound into the chroot; Xorg runs modesetting + glamor on it.
 # Base then candidate, then the tests that differ rerun twice on each. A pass stops at 3 new GPU job
 # timeouts, Xorg dying, or PASS_MIN. Env: KITS KITDIR ROOT RUNNER PIGLIT_FOLDER PIGLIT_LIBS PROFILE INCLUDE
-# FILTER JOBS TIMEOUT RERUN_MAX PASS_MIN DRM_DRIVER CONNECTOR EDID EXTRA_ENV.
+# FILTER JOBS TIMEOUT RERUN_MAX PASS_MIN DRM_DRIVER CONNECTOR EDID EXTRA_ENV FAULTS (fail|all) FAULTS_MAX.
 D=$1; . "$D/env"; . "$D/common.sh"
 R=$ROOT B0=$(bad) MNT="" XP="" FORCED="" DBG=""
 ismnt() { awk -v d="$1" '$2 == d { f = 1 } END { exit !f }' /proc/mounts; }
@@ -83,11 +83,42 @@ run() {
 	xstop
 	return $st
 }
+nflt() { dmesg | grep -c 'powervr_sgx.*\(job page fault\|resetting\|job timed out\)'; }
+# attr KIT: the GPU faults each test causes. The tests alone, one runner (-j1) per test on one Xorg, the fault
+# lines in dmesg counted around it. FAULTS=fail: the tests that did not pass; all: every test (slow).
+# Writes out/piglit-gl-faults-KIT.csv (test,faults,status).
+attr() {
+	k=$1 o=$D/out/piglit-gl-faults-$1.csv src=$D/out/piglit-gl-$1/results.csv
+	if [ "$FAULTS" = all ]; then cut -d, -f1,2 "$src"; else awk -F, '$2 !~ /^(Pass|Skip|NotSupported|Warn|QualityWarning)$/' "$src" | cut -d, -f1,2; fi \
+		| sort -u | head -n "${FAULTS_MAX:-300}" > "$D/attr-$k.txt"
+	: > "$o"
+	xstart "$k" "$k-faults" || return 1
+	K=$D/$KITDIR$k t0=$(nto) n=0
+	while IFS=, read -r t st; do
+		printf '%s\n' "$t" | sed 's/[][\.*^$()+?{}|]/\\&/g; s/.*/^&$/' > "$D/attr-one.re"
+		f0=$(nflt)
+		# shellcheck disable=SC2086
+		chroot "$R" /usr/bin/env $GENV LD_LIBRARY_PATH="$K/lib${PIGLIT_LIBS:+:$PIGLIT_LIBS}:$PIGLIT_FOLDER/lib" \
+			PATH="$PIGLIT_FOLDER/bin:/usr/bin:/bin" DISPLAY=:0 PIGLIT_PLATFORM=glx $EXTRA_ENV \
+			"$RUNNER" run --piglit-folder "$PIGLIT_FOLDER" --profile "${PROFILE:-gpu}" --process-isolation \
+			--output "$D/out/attr-one" --jobs 1 --timeout "${TIMEOUT:-120}" --include-tests "$(cat "$D/attr-one.re")" \
+			< /dev/null > /dev/null 2>&1
+		sleep 1
+		f1=$(nflt); echo "$t,$((f1 - f0)),$st" >> "$o"
+		n=$((n + 1)); rm -rf "$D/out/attr-one"
+		[ "$(nto)" -ge $((t0 + 3)) ] && { echo "STOP: 3 GPU job timeouts in the fault pass"; break; }
+		kill -0 "$XP" 2>/dev/null || { echo "STOP: Xorg died in the fault pass"; break; }
+		[ "$(bad)" -gt "$B0" ] && { echo "STOP: oops in the fault pass"; xstop; return 1; }
+	done < "$D/attr-$k.txt"
+	echo "== faults $k: $n tests, $(awk -F, '$2 > 0' "$o" | wc -l) with faults $(date -u +%T)"
+	xstop
+}
 fin() { cleanup; echo "== end $(date -u +%T) $(rs)"; exit "$1"; }
 for k in $KITS; do
 	run $k $k || { [ "$(bad)" -gt "$B0" ] && { dmesg > "$D/out/dmesg-oops.txt"; fin 70; }; fin 3; }
 	[ -f "$D/out/piglit-gl-$k/results.csv" ] || { echo "== piglit-gl $k: no results.csv"; fin 3; }
 done
+if [ -n "$FAULTS" ]; then for k in $KITS; do attr "$k" || { [ "$(bad)" -gt "$B0" ] && { dmesg > "$D/out/dmesg-oops.txt"; fin 70; }; }; done; fi
 set -- $KITS
 [ $# -lt 2 ] && fin 0
 awk -F, 'NR == FNR { b[$1] = $2; next } { c[$1] = $2 }

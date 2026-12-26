@@ -137,3 +137,12 @@ script takes the median after the warm-up lines. A script that gets fewer than 5
 base and candidate (ABBA) in one boot; nothing is posted to GitHub. Read the result with `bench_report(job)`
 or `sgx-lab report JOB`: per metric the medians, the change, the noise, the min to max over the rounds and
 the verdict (a change counts beyond max(2%, 3 x noise); noise = 1.4826 x MAD).
+
+## piglit-gl: GPU faults per test
+
+Job param `faults: "fail"` (or `"all"`) adds a pass after the main runs: each test that did not pass (or every
+test) runs alone, one runner (`--jobs 1`) per test on one Xorg, and the `powervr_sgx` job page fault, reset and
+timeout lines in dmesg are counted around it. The result has `faults: {kit: {test: lines}}` (tests with none are
+dropped), the gate comment lists the worst 15, and `out/piglit-gl-faults-<kit>.csv` has `test,faults,status` for
+every test it ran. `faults_max` (300) caps the tests. A fault that only appears with 3 tests in parallel is not
+seen alone: run the main pass with `jobs: 1` too to rule that out.

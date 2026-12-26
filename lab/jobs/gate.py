@@ -92,15 +92,20 @@ class Gate(Job):
 
     def analyse(self, rc):
         out = os.path.join(self.dir, "out")
-        lists = {}
+        lists, faults = {}, {}
         for name, s in self.suites():
-            lists.update(compare.cases(s.parse(out, ["base", "cand"], self)))
+            parsed = s.parse(out, ["base", "cand"], self)
+            lists.update(compare.cases(parsed))
+            for k, v in (parsed.get("faults") or {}).items():
+                faults.setdefault(k, {}).update(v)
         logp = os.path.join(self.dir, "board.log")
         log = open(logp).read() if os.path.exists(logp) else ""
         regress = sum(len(v["regressions"]) for v in lists.values())
         # no case passed on either kit (all skipped, missing or failing): the list tested nothing
         not_run = sorted(m for m, v in lists.items() if v["cases"] == 0 or not (v["base_pass"] or v["cand_pass"]))
         self.result = {"rc": rc, "lists": lists, "builds": self.params.get("builds", {}),
+                       "faults": {k: dict(sorted(((t, n) for t, n in v.items() if n), key=lambda x: -x[1]))
+                                  for k, v in faults.items()} or None,
                        "stop": "STOP: oops" in log, "wear": self.wear, "not_run": not_run,
                        "rs_end": next((l for l in reversed(log.splitlines()) if l.startswith("== end")), "")}
         self.result["verdict"] = "error" if not lists or not_run or rc != 0 else ("failure" if regress else "success")

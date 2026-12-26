@@ -444,6 +444,22 @@ class T(unittest.TestCase):
             CFG["history"] = CFG["regress"] = None
             db.gh_set("regress:sgx545", None)
 
+    def test_piglit_gl_fault_attribution(self):
+        import os, tempfile
+        from lab.plugins import suites
+        d = tempfile.mkdtemp()
+        for k in ("base", "cand"):
+            os.makedirs(f"{d}/piglit-gl-{k}")
+            open(f"{d}/piglit-gl-{k}/results.csv", "w").write("a,Pass,1\nb  x,Fail,1\n")
+        open(f"{d}/piglit-gl-faults-cand.csv", "w").write("b  x,3,Fail\nc,0,Crash\n")
+        res = suites.PiglitGL({"chroot": "/c", "runner": "/r", "folder": "/f"}).parse(d, ["base", "cand"])
+        self.assertEqual(res["faults"], {"cand": {"b  x": 3, "c": 0}})
+        env = suites.PiglitGL({"chroot": "/c", "runner": "/r", "folder": "/f"}).env(
+            type("J", (), {"params": {"faults": "fail", "faults_max": 50, "jobs": 1}})(), ["base", "cand"])
+        self.assertEqual((env["FAULTS"], env["FAULTS_MAX"], env["JOBS"]), ("fail", 50, 1))
+        md = report.gate_md(inventory.box("ce5300-a"), {"lists": {}, "faults": {"cand": {"b  x": 3}}})
+        self.assertIn("`b  x`: 3", md)
+
     def test_bench_with_gate(self):
         from lab import poller
         from lab.config import CFG

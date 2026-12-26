@@ -78,6 +78,11 @@ def gate_md(b, res):
         if v["fixes"]:
             names = ", ".join(f"`{r['test']}`" for r in v["fixes"][:8])
             lines += ["", f"Fail→pass in {m}: {len(v['fixes'])}" + (f": {names}" if len(v["fixes"]) <= 8 else "")]
+    for kit, fl in (res.get("faults") or {}).items():
+        if fl:
+            lines += ["", f"GPU faults on the {'candidate' if kit == 'cand' else 'base'} kit, each test run alone "
+                      f"({len(fl)} tests, {sum(fl.values())} fault lines):"]
+            lines += [f"- `{t}`: {n}" for t, n in list(fl.items())[:15]]
     if res.get("stop"):
         lines += ["", "The run stopped on a kernel oops; the board is held for a look."]
     return "\n".join(lines)
