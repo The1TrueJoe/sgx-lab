@@ -708,6 +708,111 @@ class T(unittest.TestCase):
             db.conn().execute("DELETE FROM jobs WHERE pr IN (910,911,912) OR params='{}'")
             CFG["live_cores"], CFG["maintainers"] = [], []
 
+    def test_oops_vs_oom_markers(self):
+        """Only the kernel's own markers are an oops; the OOM killer's dump_stack ("Call trace:") is not."""
+        from lab.jobs.base import OOPS_RE, OOM_RE, count_matches
+        oom = ("sh invoked oom-killer: gfp_mask=0x24201ca, order=0\nCPU: 0 PID: 812 Comm: sh\nCall trace:\n"
+               "[<c010c1a4>] (dump_stack) from [<c02a1a60>] (dump_header)\nOut of memory: Killed process 812 (deqp-gles2)\n")
+        oops = ("Unable to handle kernel NULL pointer dereference at virtual address 00000004\nInternal error: Oops: 5 [#1]\n"
+                "Call trace:\n[<bf0a1234>] (sgx_irq [powervr_sgx])\n")
+        self.assertEqual(count_matches(oom, OOPS_RE), 0)
+        self.assertGreater(count_matches(oom, OOM_RE), 0)
+        self.assertGreaterEqual(count_matches(oops, OOPS_RE), 2)
+        self.assertEqual(count_matches(oops, OOM_RE), 0)
+        self.assertEqual(count_matches("Call trace:\n", OOPS_RE), 0)
+        for line in ("BUG: scheduling while atomic", "Kernel panic - not syncing", "WARNING: CPU: 0 at drivers/gpu/powervr_sgx/x.c:1"):
+            self.assertEqual(count_matches(line, OOPS_RE), 1, line)
+
+    def test_oom_is_a_job_error_not_needs_attention(self):
+        from lab import leases
+        from lab.jobs import base
+
+        class J:
+            id, b = 5, {"name": "ce5300-a", "policy": {}}
+
+            def execute(self):
+                raise base.OutOfMemory("OOM on the board")
+
+            def log(self, *a):
+                pass
+
+            def restore_board(self):
+                pass
+        before = leases.health("ce5300-a")[0]
+        self.assertEqual(base.run_job(J()), ("error", "OOM on the board"))
+        self.assertEqual(leases.health("ce5300-a")[0], before)
+
+    def test_kits_serial_on_small_ram(self):
+        import os
+        import tempfile
+        from lab.jobs import builds
+
+        class Box:
+            def __init__(self):
+                self.calls = []
+
+            def push(self, local, remote):
+                self.calls.append(("push", remote))
+
+            def push_tar(self, local, d):
+                self.calls.append(("push_tar", d))
+
+        class Job:
+            bdir, box = "/tmp/sgxlab/9", None
+
+            def log(self, *a):
+                pass
+        with tempfile.NamedTemporaryFile(suffix=".tgz") as f:
+            kits = {"base": {"tgz": f.name}, "cand": {"tgz": f.name}}
+            j = Job()
+            j.box, j.kit_serial = Box(), True
+            builds.push(j, kits)
+            self.assertEqual(j.box.calls, [("push", "/tmp/sgxlab/9/kit-base.tgz"), ("push", "/tmp/sgxlab/9/kit-cand.tgz")])
+            j.box, j.kit_serial = Box(), False
+            builds.push(j, kits)
+            self.assertEqual(j.box.calls, [("push_tar", "/tmp/sgxlab/9")] * 2)
+
+    def test_small_ram_detection_and_env(self):
+        from lab.config import CFG
+        from lab.jobs.base import Job
+
+        class Box:
+            def __init__(self, kb):
+                self.kb, self.sent = kb, []
+
+            def out(self, cmd, timeout=0):
+                return f"{self.kb}\n"
+
+            def run(self, cmd, input=None, timeout=0, **kw):
+                self.sent.append(input)
+
+        def job(kb, b=None):
+            j = Job.__new__(Job)
+            j.b, j.box, j.bdir = b or {}, Box(kb), "/tmp/sgxlab/1"
+            return j
+        self.assertTrue(job(478000).small_ram())
+        self.assertFalse(job(2000000).small_ram())
+        self.assertTrue(job(2000000, {"small_ram": True}).small_ram())
+        self.assertFalse(job(478000, {"small_ram": False}).small_ram())
+        j = job(478000)
+        j.kit_serial = True
+        j.write_env({"KITS": "base cand"})
+        self.assertIn("KIT_SERIAL=1", j.box.sent[0])
+        j.kit_serial = False
+        j.write_env({"KITS": "base cand"})
+        self.assertNotIn("KIT_SERIAL", j.box.sent[1])
+
+    def test_deqp_rig_needs_data_file(self):
+        from lab.plugins.suites import Deqp, DeqpDirect
+        d = Deqp.__new__(Deqp)
+        d.conf = {"root": "/r"}
+        self.assertIn("/r/gles2/shaders/invalid_texture_functions.test", d.rig_check())
+        d.conf = {"root": "/r", "mods": ["gles3"]}
+        self.assertNotIn("/r/gles2/shaders/invalid_texture_functions.test", d.rig_check())
+        x = DeqpDirect.__new__(DeqpDirect)
+        x.conf = {"root": "/r/"}
+        self.assertIn("/r/gles2/shaders/invalid_texture_functions.test", x.rig_check())
+
     def test_queue_needs_capable_board(self):
         from lab import service
         with self.assertRaises(ValueError):
@@ -737,7 +842,8 @@ class T(unittest.TestCase):
         j = Job.__new__(Job)
         j.box, j.bdir, j.budget, j.dir = Box(), "/tmp/sgxlab/9", 1, tempfile.mkdtemp()
         j.wait_enrolled = j.phase = j.log = lambda *a, **k: None
-        j.oopses = lambda: 0
+        j.oopses = j.ooms = lambda: 0
+        j.small_ram = lambda: False
         j.idle_rate = lambda: None
         j.snapshot = lambda tag: {}
         j.wait = lambda secs: 0
@@ -888,7 +994,8 @@ class T(unittest.TestCase):
         self.assertEqual((e["ROOT"], e["LISTS"], e["KITDIR"], e["FILTER"], e["SETUP"]),
                          ("/data/rig", "b c", "kit-", "GLES2.x", "insmod x.ko; sleep 3"))
         self.assertEqual(DeqpDirect(dict(c, source="arm")).env(job, [])["KITDIR"], "kit-arm-")
-        self.assertEqual(d.rig_check(), ["/data/rig/deqp-gles2", "/data/rig/a.txt"])
+        self.assertEqual(d.rig_check(), ["/data/rig/deqp-gles2", "/data/rig/a.txt",
+                                         "/data/rig/gles2/shaders/invalid_texture_functions.test"])
         job.params = {"lists": ["../x"]}
         with self.assertRaises(ValueError):
             d.env(job, [])

@@ -78,7 +78,9 @@ class Deqp(CaseSuite):
 
     def rig_check(self):
         r = self.conf["root"]
-        return super().rig_check() or [f"{r}/deqp-runner"] + [f"{r}/deqp-{m}" for m in self.conf.get("mods", ["gles2", "gles3"])]
+        mods = self.conf.get("mods", ["gles2", "gles3"])
+        return super().rig_check() or [f"{r}/deqp-runner"] + [f"{r}/deqp-{m}" for m in mods] + \
+            ([f"{r}/gles2/shaders/invalid_texture_functions.test"] if "gles2" in mods else [])
 
     def mods(self, job):
         return job.params.get("mods") or self.conf.get("mods", ["gles2", "gles3"])
@@ -106,7 +108,8 @@ class DeqpDirect(CaseSuite):
 
     def rig_check(self):
         r, m = self.conf["root"].rstrip("/"), self.conf.get("mod", "gles2")
-        return super().rig_check() or [f"{r}/deqp-{m}"] + [f"{r}/{n}.txt" for n in self.conf.get("lists", ["gles2-main"])]
+        return super().rig_check() or [f"{r}/deqp-{m}"] + [f"{r}/{n}.txt" for n in self.conf.get("lists", ["gles2-main"])] + \
+            ([f"{r}/gles2/shaders/invalid_texture_functions.test"] if m == "gles2" else [])
 
     def rig_dirs(self):
         return list(self.conf.get("rig_dirs") or [self.conf["root"]])

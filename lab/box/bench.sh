@@ -19,6 +19,7 @@ if has x-apps; then
 	xsetup || exit 3
 fi
 one() { # one ROUND KIT
+	kit_use "kit-$2" || return 1
 	r=$1 k=$2 L="$D/kit-$k/lib" T="$D/kit-$k/tests" o="$D/out/bench.txt"
 	export LD_LIBRARY_PATH=$L EGL_PLATFORM=surfaceless
 	if has sgx-bench; then
