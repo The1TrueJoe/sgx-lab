@@ -10,7 +10,7 @@ PR code never runs on the lab host: jobs fetch CI artifacts (data) and run them 
 import re
 import time
 import traceback
-from . import history, media, db, report
+from . import fastlane, history, media, db, report
 from .config import CFG
 from .github import GH, GitHubError, token_expiry
 
@@ -24,12 +24,14 @@ def wanted(labels):
     return [(t, c) for t, c in out if live is None or c in live]
 
 
-def trusted(pr, repo):
+def trusted(pr, repo, gh=None):
     """A branch in the repository, or a maintainer's PR, runs on any lab label. A fork PR runs only on a
     label a person applied (label_approver): CI labels fork PRs too, and a bot's label never runs fork code."""
     a = pr["user"]["login"]
     if a in CFG["maintainers"]:
         return True, f"author {a}"
+    if gh and a in fastlane.trusted_users(gh, repo, pr["base"]["ref"]):
+        return True, f"trusted contributor {a}"
     if pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == repo:
         return True, "branch in the repository"
     return False, f"fork author {a}"
@@ -79,7 +81,7 @@ def poll_once(gh, rep=None):
                         db.conn().execute("DELETE FROM gh WHERE key=?", (f"{n}:{sha}:{typ}:{core}",))
                         db.event(f"PR #{n} {sha[:8]}: {typ} {core} re-run asked by {who}")
             gh.remove_label(repo, n, rerun)
-        ok, why = trusted(pr, repo)
+        ok, why = trusted(pr, repo, gh)
         approver, by = None, {}
         if not ok:
             if approve in labels:
@@ -141,6 +143,7 @@ def loop():
             try:
                 history.scan(gh)
                 media.scan(gh)
+                fastlane.run(gh)
             except GitHubError:
                 raise
             except Exception:

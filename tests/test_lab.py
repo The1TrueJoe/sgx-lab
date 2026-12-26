@@ -385,6 +385,51 @@ class T(unittest.TestCase):
             media.have, service._fits = real_have, real_fits
             CFG["capture"] = None
 
+    def test_fastlane_decision(self):
+        import base64
+        from lab import fastlane
+        from lab.config import CFG
+        self.assertTrue(fastlane.is_protected(".github/workflows/x.yml"))
+        self.assertTrue(fastlane.is_protected("tools/ci/expected-fails.txt"))
+        self.assertTrue(fastlane.is_protected("mesa/src/sgx/ci/gles2-xfail.txt"))
+        self.assertTrue(fastlane.is_protected("ukernel/sgx530/golden.bin"))
+        self.assertFalse(fastlane.is_protected("mesa/src/gallium/drivers/sgx/sgx_draw.c"))
+        sha = "e" * 40
+        pr = {"number": 400, "user": {"login": "andrew"}, "base": {"ref": "dev"}, "head": {"sha": sha, "repo": {"full_name": CFG["repo"]}}}
+        state = {"files": ["mesa/a.c"], "runs": [{"name": "build", "status": "completed", "conclusion": "success"}],
+                 "statuses": [], "users": "users: [andrew]\n"}
+
+        class GH:
+            def get(self, path):
+                if "/contents/" in path:
+                    return {"content": base64.b64encode(state["users"].encode()).decode()}
+                if "/files" in path:
+                    return [{"filename": f} for f in state["files"]]
+                if "/check-runs" in path:
+                    return {"check_runs": state["runs"]}
+                return {"statuses": state["statuses"]}
+
+            def permission(self, repo, user):
+                return "none"
+        gate = {"verdict": "success", "lists": {"a": {"regressions": []}}}
+        bench = {"verdict": "success", "perf": "faster"}
+        for typ, res in (("gate", gate), ("bench", bench)):
+            db.conn().execute("INSERT INTO jobs(type, core, status, requester, pr, sha, params, result, created) VALUES(?,?,?,?,?,?,?,?,?)",
+                              (typ, "sgx545", "done", "t", 400, sha, "{}", json.dumps(res), 1))
+        db.gh_set("trusted:dev", None)
+        self.assertEqual(fastlane.decide(GH(), CFG["repo"], pr), ("success", "no review needed: gate 0 pass->fail, perf faster"))
+        pr["user"]["login"] = "someone"
+        db.gh_set("trusted:dev", None)
+        self.assertIn("needs one maintainer approval", fastlane.decide(GH(), CFG["repo"], pr)[1])
+        state["files"] = ["mesa/a.c", ".github/workflows/ci.yml"]
+        self.assertIn("protected path: .github/workflows/ci.yml", fastlane.decide(GH(), CFG["repo"], pr)[1])
+        state["files"] = ["mesa/a.c"]
+        state["runs"] = [{"name": "lint", "status": "completed", "conclusion": "failure"}]
+        self.assertEqual(fastlane.decide(GH(), CFG["repo"], pr)[1], "CI not green: lint")
+        state["runs"] = [{"name": "build", "status": "completed", "conclusion": "success"}]
+        db.conn().execute("UPDATE jobs SET result=? WHERE pr=400 AND type='bench'", (json.dumps({"verdict": "failure", "perf": "slower"}),))
+        self.assertEqual(fastlane.decide(GH(), CFG["repo"], pr), ("pending", "lab perf: slower"))
+
     def test_history_scan_point_publish(self):
         from lab import history
         from lab.config import CFG
