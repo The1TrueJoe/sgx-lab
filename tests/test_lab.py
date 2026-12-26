@@ -230,6 +230,8 @@ class T(unittest.TestCase):
         CFG["live_cores"] = ["sgx545", "sgx530"]
         got = poller.wanted(["gate: sgx545", "bench: sgx545", "smoke: sgx530", "gate: sgx535", "gate: waived",
                              "lab: approve", "area: mesa"])
+        self.assertEqual(got, [("smoke", "sgx530")])            # gate: waived drops the gate and its bench
+        got = poller.wanted(["gate: sgx545", "bench: sgx545", "smoke: sgx530", "gate: sgx535"])
         self.assertEqual(got, [("gate", "sgx545"), ("bench", "sgx545"), ("smoke", "sgx530")])
         CFG["live_cores"] = []
         self.assertEqual(poller.wanted(["gate: sgx545"]), [])
@@ -639,6 +641,71 @@ class T(unittest.TestCase):
             poller.poll_once(GH(), NoReporter({}))
             self.assertEqual(len(db.q("SELECT id FROM jobs WHERE pr=77")), 2)
         finally:
+            CFG["live_cores"], CFG["maintainers"] = [], []
+
+    def test_stale_pr_jobs(self):
+        """Jobs for a merged, closed or waived PR are not queued, are cancelled while waiting, never started,
+        and a running one finishes without posting; jobs with no PR are left alone."""
+        import json as js
+        from lab import poller, service
+        from lab.config import CFG
+        from lab.plugins.reporters import NoReporter
+        CFG["live_cores"], CFG["maintainers"] = ["sgx545"], ["The1TrueJoe"]
+        self.assertEqual(poller.wanted(["gate: sgx545", "bench: sgx545", "smoke: sgx545", "gate: waived"]),
+                         [("smoke", "sgx545")])
+        head = "9" * 40
+        open_pr = {"number": 910, "user": {"login": "The1TrueJoe"}, "labels": [{"name": "gate: sgx545"}, {"name": "gate: waived"}],
+                   "head": {"sha": head, "repo": {"full_name": CFG["repo"]}}, "base": {"ref": "dev"}}
+        pulls = {911: {"state": "closed", "merged": True}, 912: {"state": "closed", "merged": False}}
+
+        class GH:
+            def get(self, path):
+                if path.startswith(f"/repos/{CFG['repo']}/pulls?"):
+                    return [open_pr]
+                return pulls.get(int(path.rsplit("/", 1)[1]), {"state": "open", "labels": []})
+        p = js.dumps({"repo": CFG["repo"]})
+
+        def add(pr, status, type_="gate"):
+            return db.conn().execute("INSERT INTO jobs(type, core, status, params, pr, sha, created) VALUES (?,?,?,?,?,?,?)",
+                                     (type_, "sgx545", status, p if pr else "{}", pr, "a" * 40, 0)).lastrowid
+        try:
+            poller.poll_once(GH(), NoReporter({}))
+            self.assertEqual(db.q("SELECT id FROM jobs WHERE pr=910"), [])         # waived: nothing queued
+            merged, closed = add(911, "waiting-box"), add(912, "queued")
+            waived_g, waived_s = add(910, "queued", "bench"), add(910, "queued", "smoke")
+            running, plain = add(911, "running"), add(None, "queued")
+            poller.poll_once(GH(), NoReporter({}))
+            st = lambda i: db.one("SELECT status, phase FROM jobs WHERE id=?", i)
+            for i in (merged, closed, waived_g):
+                self.assertEqual(st(i)["status"], "cancelling")
+                self.assertIn("PR merged/closed/waived", st(i)["phase"])
+            self.assertEqual(st(waived_s)["status"], "queued")                       # the waiver covers gate and bench
+            self.assertEqual(st(running)["status"], "running")                       # never killed mid-run
+            self.assertEqual(st(plain)["status"], "queued")
+            service.tick()
+            for i in (merged, closed, waived_g):
+                self.assertEqual(st(i)["status"], "cancelled")
+            # a job the scheduler would start is checked first, from the cache
+            late = add(912, "waiting-box")
+            service.tick()
+            self.assertEqual(st(late)["status"], "cancelled")
+            # a running job's result is dropped
+            posted = []
+
+            class Rep(NoReporter):
+                def post(self, *a):
+                    posted.append(a)
+            import lab.service as sv
+            orig, sv.reporter = sv.reporter, lambda: Rep({})
+            try:
+                sv.finish(running, "done", result={})
+                self.assertEqual(posted, [])
+                sv.finish(plain, "done", result={})
+                db.conn().execute("UPDATE jobs SET pr=NULL WHERE id=?", (plain,))
+            finally:
+                sv.reporter = orig
+        finally:
+            db.conn().execute("DELETE FROM jobs WHERE pr IN (910,911,912) OR params='{}'")
             CFG["live_cores"], CFG["maintainers"] = [], []
 
     def test_queue_needs_capable_board(self):

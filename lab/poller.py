@@ -7,6 +7,7 @@
                           the lab removes it after queueing, so it approves one head only.
   <rerun_label>        -> a maintainer's: run the head's finished jobs again (after an error); removed at once.
 PR code never runs on the lab host: jobs fetch CI artifacts (data) and run them on the boards."""
+import json
 import re
 import time
 import traceback
@@ -17,9 +18,16 @@ from .github import GH, GitHubError, token_expiry
 LABEL = re.compile(r"^(gate|bench|smoke):\s*(sgx\d{3})$")
 
 
+def waived(labels):
+    """A maintainer's waiver: the PR needs no gate or bench (required-gates counts it as passing)."""
+    return CFG.get("waive_label", "gate: waived") in labels
+
+
 def wanted(labels):
-    """[(type, core)] the labels ask for."""
+    """[(type, core)] the labels ask for. A waived PR gets no gate or bench."""
     out = [LABEL.match(l).groups() for l in labels if LABEL.match(l)]
+    if waived(labels):
+        out = [(t, c) for t, c in out if t not in ("gate", "bench")]
     if CFG.get("bench_with_gate"):       # a gated PR gets its perf run too: the fast lane's verdict needs it
         out += [("bench", c) for t, c in out if t == "gate" and ("bench", c) not in out]
     live = CFG.get("live_cores")
@@ -77,12 +85,67 @@ def label_approver(gh, repo, number, label, allow=(), head=None):
     return actor
 
 
+STALE = "PR merged/closed/waived"
+
+
+def stale_reason(row):
+    """Why a PR job is moot (merged, closed or waived), from the poller's last look; None if it is live or has
+    no PR. Reads the cache only: no API calls, so the scheduler can ask before it starts a job."""
+    if not row.get("pr"):
+        return None
+    st = (db.gh_get("pr-state") or {}).get(str(row["pr"]))
+    if not st:
+        return None
+    if st.get("gone"):
+        return st["gone"]
+    if st.get("waived") and row["type"] in ("gate", "bench"):
+        return "waived"
+    return None
+
+
+def reconcile(gh, open_prs):
+    """Cancel queued and waiting jobs whose PR is merged, closed or waived, and note it for jobs still
+    running (their result is dropped). Uses the open-PR list the poll fetched; a job's PR missing from it
+    costs one GET, once per PR per poll."""
+    repo = CFG["repo"]
+    open_by = {p["number"]: [l["name"] for l in p["labels"]] for p in open_prs}
+    state = {}
+    rows = db.q("SELECT * FROM jobs WHERE pr IS NOT NULL AND status IN "
+                "('queued','resolving','waiting-box','running')")
+    for row in rows:
+        n = row["pr"]
+        if n in state or json.loads(row["params"] or "{}").get("repo", repo) != repo:
+            continue
+        if n in open_by:
+            state[n] = {"waived": waived(open_by[n])}
+            continue
+        try:
+            info = gh.get(f"/repos/{repo}/pulls/{n}")
+        except GitHubError:
+            continue
+        if not isinstance(info, dict):
+            continue
+        if info.get("state") == "open":
+            state[n] = {"waived": waived([l["name"] for l in info.get("labels", [])])}
+        else:
+            state[n] = {"gone": "merged" if info.get("merged") or info.get("merged_at") else "closed"}
+    db.gh_set("pr-state", {str(k): v for k, v in state.items()})
+    for row in rows:
+        why = stale_reason(row)
+        if why and row["status"] in ("queued", "waiting-box"):
+            db.conn().execute("UPDATE jobs SET status='cancelling', phase=? WHERE id=?",
+                              (f"{STALE} ({why})", row["id"]))
+            db.event(f"PR #{row['pr']} is {why}: job cancelled", job_id=row["id"])
+
+
 def poll_once(gh, rep=None):
     from .service import queue
     from .plugins.reporters import reporter
     rep = rep or reporter()
     repo, approve = CFG["repo"], CFG["approve_label"]
-    for pr in gh.get(f"/repos/{repo}/pulls?state=open&per_page=100"):
+    open_prs = gh.get(f"/repos/{repo}/pulls?state=open&per_page=100")
+    reconcile(gh, open_prs)
+    for pr in open_prs:
         labels = [l["name"] for l in pr["labels"]]
         jobs = wanted(labels)
         if not jobs:

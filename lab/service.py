@@ -4,7 +4,8 @@ import threading
 import time
 import traceback
 from .config import CFG
-from . import db, httpd, inventory, leases
+from . import db, httpd, inventory, leases, poller
+from .poller import STALE
 from .plugins import sources
 from .plugins.reporters import reporter
 from .jobs.base import run_job
@@ -98,6 +99,10 @@ def finish(jid, status, error=None, keep_lease=False, board=None, result=None):
         b = board or (inventory.box(row["box"]) if row["box"] else None)
     except KeyError:
         b = None
+    why = poller.stale_reason(row)
+    if why:
+        db.event(f"PR #{row['pr']} is {why}: result not posted", job_id=jid)
+        return
     reporter().post(row, status, result if result is not None else json.loads(row.get("result") or "{}"), b)
 
 
@@ -135,7 +140,8 @@ def tick():
             lease = db.one("SELECT box FROM leases WHERE job_id=?", jid)
             if lease:
                 leases.release(lease["box"], jid)
-            finish(jid, "cancelled", error="cancelled before it ran")
+            stale = (row["phase"] or "").startswith(STALE)
+            finish(jid, "cancelled", error=row["phase"] if stale else "cancelled before it ran")
             continue
         if row["status"] == "queued":
             p = json.loads(row["params"] or "{}")
@@ -152,6 +158,11 @@ def tick():
             if not mine and now - ws > CFG.get("wait_box_hours", 8) * 3600:
                 # a status never stays pending for ever: give up, a maintainer re-runs it (lab: rerun)
                 finish(jid, "error", error=f"no board free for {CFG.get('wait_box_hours', 8)} h ({row['phase']})")
+                continue
+            why = poller.stale_reason(row)
+            if why and not mine:
+                set_status(jid, "waiting-box", phase=f"{STALE} ({why})")
+                finish(jid, "cancelled", error=f"{STALE} ({why})")
                 continue
             if not mine and db.gh_get("drain"):
                 continue                      # sgx-lab drain on: nothing new starts, so a deploy can restart cleanly
@@ -191,7 +202,6 @@ def recover():
 
 
 def serve():
-    from . import poller
     recover()
     for m in leases.migrate_mkdir_leases():
         print(f"mkdir-lock hold on {m['box']} is now lease {m['lease']} ({m['holder']})", flush=True)

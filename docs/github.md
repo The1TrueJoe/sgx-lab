@@ -13,8 +13,14 @@ needs no public address.
 | `lab: approve` (`approve_label`) | a maintainer's go-ahead for a fork PR (below) | |
 
 Labels can come from a person or from a workflow (a bot that adds `gate: <core>` when a change can affect
-that core); the trust rule below is the same either way. Other labels, such as a maintainer's waiver, are
-ignored.
+that core); the trust rule below is the same either way. `gate: waived` (`waive_label`) is a maintainer's
+waiver: the PR gets no gate or bench job and no `lab/<core>-gate` status. Other labels are ignored.
+
+Each poll also looks at the PRs of queued and running jobs (from the open-PR list it already fetched; one
+extra GET only for a PR that is not on it). A queued or waiting job whose PR is merged, closed or waived is
+cancelled with the phase "PR merged/closed/waived", and the scheduler checks again before it starts one on
+a board. A job already running is never cut short; its result is dropped (nothing posted). Jobs with no PR
+(nightly regress, `queue` by hand) are not touched.
 
 The lab acts only on cores in `live_cores`; a core is added once it has run end to end on its board.
 One job per head commit, job type and core; a new push cancels jobs still queued for the old head. Jobs can
