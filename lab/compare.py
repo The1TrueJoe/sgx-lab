@@ -38,7 +38,19 @@ def cases(parsed, kits=("base", "cand")):
     return {name: classify_list(v["runs"], v["reruns"], kits) for name, v in parsed.get("lists", {}).items()}
 
 
-def metrics(data, lower_better=(), min_pct=2.0, k=3.0, kits=("base", "cand")):
+def metrics(data, lower_better=(), min_pct=2.0, k=3.0, kits=("base", "cand"), floors=None, floor_min_pct=1.0):
+    """Per metric verdicts. floors {metric: noise %} come from the lab's history of the board; a metric with one
+    is judged against max(floor_min_pct, k x its noise), the others against max(min_pct, k x the job's own noise)."""
     a, b = kits
+    floors = floors or {}
     return {m: stats.compare(s.get(a, []), s.get(b, []), higher_is_better=m not in lower_better,
-                             min_pct=min_pct, k=k) for m, s in sorted(data.items())}
+                             min_pct=floor_min_pct if m in floors else min_pct, k=k, floor_noise_pct=floors.get(m, 0.0))
+            for m, s in sorted(data.items())}
+
+
+def perf_verdict(metrics_):
+    """faster: one metric better beyond its band and none worse; slower: any worse beyond its band; else neutral."""
+    vs = [v["verdict"] for v in metrics_.values()]
+    if "regression" in vs:
+        return "slower"
+    return "faster" if "improvement" in vs else "neutral"

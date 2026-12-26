@@ -19,7 +19,7 @@ def mad(xs):
     return median([abs(x - m) for x in xs]) if xs else 0.0
 
 
-def compare(base, cand, higher_is_better=True, min_pct=2.0, k=3.0):
+def compare(base, cand, higher_is_better=True, min_pct=2.0, k=3.0, floor_noise_pct=0.0):
     """Verdict for one metric. Noise = 1.4826*MAD per side, relative to the base median.
     Regression only when the change is worse than max(min_pct, k * noise%)."""
     mb, mc = median(base), median(cand)
@@ -29,6 +29,7 @@ def compare(base, cand, higher_is_better=True, min_pct=2.0, k=3.0):
     if not higher_is_better:
         delta = -delta
     noise = max(1.4826 * mad(base), 1.4826 * mad(cand)) / abs(mb) * 100.0
+    noise = max(noise, floor_noise_pct)
     thr = max(min_pct, k * noise)
     if delta < -thr:
         v = "regression"

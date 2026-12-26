@@ -133,3 +133,19 @@ def scan(gh):
         db.gh_set(k, {"n": t["n"] + 1, "t": time.time(), "job": jid})
         db.event(f"history: {br} {sha[:8]} -> bench job {jid}", job_id=jid)
         return
+
+
+def noise_floors(core, box=None):
+    """{metric: noise % of a run} from the history's own spread, for the board the history is measured on
+    (None for another board or too little history: three points at least). Spread is an interquartile range,
+    so sigma ~ IQR / 1.349, relative to the median; the median over the points keeps one odd run out."""
+    h = conf()
+    if not h or (box and h.get("box") != box):
+        return {}
+    pts = points(core)
+    out = {}
+    for m in {m for p in pts for m in p["values"]}:
+        rel = [p["spread"].get(m, 0) / p["values"][m] * 100.0 / 1.349 for p in pts if p["values"].get(m)]
+        if len(rel) >= 3:
+            out[m] = round(stats.median(rel), 3)
+    return out

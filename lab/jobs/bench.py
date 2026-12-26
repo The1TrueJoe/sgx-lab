@@ -60,10 +60,16 @@ class Bench(Job):
             self.cleanup_board()
             return
         lower = {m for _, s in suites for m in s.lower_better}
+        from .. import history
+        floors = {} if self.params.get("no_history_band") else history.noise_floors(self.b["core"], self.b["name"])
         metrics = compare.metrics(parse_bench(os.path.join(self.dir, "out")), lower,
-                                  self.params.get("min_pct", 2.0), self.params.get("k", 3.0))
+                                  self.params.get("min_pct", 2.0), self.params.get("k", 3.0), floors=floors,
+                                  floor_min_pct=self.params.get("floor_min_pct", 1.0))
         reg = [m for m, v in metrics.items() if v["verdict"] == "regression"]
-        self.result = {"rc": rc, "metrics": metrics, "regressions": reg, "wear": self.wear,
+        better = [m for m, v in metrics.items() if v["verdict"] == "improvement"]
+        perf = compare.perf_verdict(metrics)
+        self.result = {"rc": rc, "metrics": metrics, "regressions": reg, "improvements": better, "perf": perf,
+                       "bands": "history" if floors else "job", "wear": self.wear,
                        "builds": self.params.get("builds", {}), "quiet": self.quiet_state,
                        "verdict": "error" if rc != 0 or not metrics else ("failure" if reg else "success")}
         self.cleanup_board()

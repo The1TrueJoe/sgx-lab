@@ -784,6 +784,33 @@ class T(unittest.TestCase):
         self.assertIn("| 466.45 | 467.45 |", md)
         self.assertNotIn("0000", md)
 
+    def test_perf_verdict_and_history_bands(self):
+        from lab import history
+        from lab.config import CFG
+        base = {"fill": [100, 100.2, 99.8, 100.1, 99.9], "t": [50, 50.1, 49.9, 50, 50.2], "ms": [10, 10, 10.1, 9.9, 10]}
+        cand_same = {"fill": [100, 99.9, 100.1, 100.2, 99.8], "t": [50, 50, 50.1, 49.9, 50.1], "ms": [10, 10.1, 10, 9.9, 10]}
+        data = {m: {"base": base[m], "cand": cand_same[m]} for m in base}
+        v = compare.metrics(data, ("ms",))
+        self.assertEqual(compare.perf_verdict(v), "neutral")
+        data["fill"]["cand"] = [x * 1.05 for x in base["fill"]]               # 5% faster
+        self.assertEqual(compare.perf_verdict(compare.metrics(data, ("ms",))), "faster")
+        data["ms"]["cand"] = [x * 1.08 for x in base["ms"]]                   # 8% slower (lower is better) wins
+        self.assertEqual(compare.perf_verdict(compare.metrics(data, ("ms",))), "slower")
+        # history bands: 1% steps count when the board's own spread is tiny, not when it is large
+        data = {"fill": {"base": [100] * 5, "cand": [101.5] * 5}}
+        self.assertEqual(compare.perf_verdict(compare.metrics(data)), "neutral")                         # job min 2%
+        self.assertEqual(compare.perf_verdict(compare.metrics(data, floors={"fill": 0.1})), "faster")    # band 1%
+        self.assertEqual(compare.perf_verdict(compare.metrics(data, floors={"fill": 1.0})), "neutral")   # band 3%
+        CFG["history"] = {"core": "sgx545", "box": "ce5300-a"}
+        try:
+            db.gh_set("history:sgx545", {"points": [{"sha": str(i), "values": {"fill": 100.0}, "spread": {"fill": 1.349}}
+                                                    for i in range(3)]})
+            self.assertEqual(history.noise_floors("sgx545", "ce5300-a"), {"fill": 1.0})
+            self.assertEqual(history.noise_floors("sgx545", "other"), {})
+        finally:
+            CFG["history"] = None
+            db.gh_set("history:sgx545", {"points": []})
+
 
 if __name__ == "__main__":
     unittest.main()

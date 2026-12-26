@@ -86,11 +86,13 @@ def gate_md(b, res):
 def bench_md(b, res):
     lines = [f"**Lab perf** ({inventory.public_board(b)}), base `{_sha(res, 'base')}` vs candidate "
              f"`{_sha(res, 'cand')}`, interleaved rounds:", "",
-             "| Metric | Base | Candidate | Change | Noise | Verdict |", "|---|---|---|---|---|---|"]
+             "| Metric | Base | Candidate | Change | Band | Verdict |", "|---|---|---|---|---|---|"]
     for m, v in res.get("metrics", {}).items():
         lines.append(f"| {m} | {_num(v.get('base'))} | {_num(v.get('cand'))} | {_pct(v.get('delta_pct'))} | "
-                     f"±{v.get('noise_pct', 0)}% (n={v.get('n_base', 0)}/{v.get('n_cand', 0)}) | {v['verdict']} |")
-    lines += ["", "Medians; a change counts only beyond max(2%, 3× the noise). Higher is better except `-ms`."]
+                     f"±{v.get('threshold_pct', 0)}% (n={v.get('n_base', 0)}/{v.get('n_cand', 0)}) | {v['verdict']} |")
+    src = "this board's own run-to-run spread over the dev history" if res.get("bands") == "history" else "this run's own spread"
+    lines += ["", f"**Perf verdict: {res.get('perf', 'n/a')}.** Medians; a change counts only beyond its band "
+              f"(3× {src}, at least {'1' if res.get('bands') == 'history' else '2'}%). Higher is better except `-ms`."]
     q = res.get("quiet") or {}
     if q.get("mode", "off") != "off":
         parts = ([f"{len(q.get('stopped', []))} board services stopped"] if q.get("stopped") is not None and q["mode"] != "chrt" else []) + \
@@ -119,8 +121,12 @@ def description(job_type, res, status):
         r, f = sum(len(v["regressions"]) for v in lists), sum(len(v["fixes"]) for v in lists)
         return f"{sum(v['cases'] for v in lists)} cases: {r} pass→fail, {f} fail→pass"
     if job_type == "bench":
-        reg = res.get("regressions", [])
-        return f"slower: {', '.join(reg)}"[:140] if reg else f"{len(res.get('metrics', {}))} metrics, no regression"
+        reg, better = res.get("regressions", []), res.get("improvements", [])
+        if reg:
+            return f"slower: {', '.join(reg)}"[:140]
+        if better:
+            return f"faster: {', '.join(better)}"[:140]
+        return f"neutral: {len(res.get('metrics', {}))} metrics within noise"
     return res.get("verdict", status)
 
 
