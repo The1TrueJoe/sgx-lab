@@ -10,7 +10,7 @@ PR code never runs on the lab host: jobs fetch CI artifacts (data) and run them 
 import re
 import time
 import traceback
-from . import history, db, report
+from . import history, media, db, report
 from .config import CFG
 from .github import GH, GitHubError, token_expiry
 
@@ -140,6 +140,7 @@ def loop():
             warn_token()
             try:
                 history.scan(gh)
+                media.scan(gh)
             except GitHubError:
                 raise
             except Exception:

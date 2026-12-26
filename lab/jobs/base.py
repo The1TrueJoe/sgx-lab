@@ -279,6 +279,19 @@ class Job:
         text = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in env.items())
         self.box.run(f"cat > {self.bdir}/env", input=text, timeout=30, check=True)
 
+    def stage_apps(self, suites):
+        """App scripts of the job's suites, plus the shared helpers (apps/support/) they source, to apps/ on the board."""
+        files = [f for _, s in suites for f in s.stage(self)]
+        if not files:
+            return
+        self.box.run(f"mkdir -p {self.bdir}/apps/support", timeout=30)
+        sup = os.path.join(BOXSCRIPTS, "apps", "support")
+        for n in sorted(os.listdir(sup)):
+            self.box.push(os.path.join(sup, n), f"{self.bdir}/apps/support/{n}")
+        for local, name in files:
+            self.box.push(local, f"{self.bdir}/apps/{name}")
+        self.log(f"apps staged: {' '.join(n for _, n in files)}")
+
     def run_detached(self, script, env, max_secs, local=None):
         self.box.push(local or os.path.join(BOXSCRIPTS, script), f"{self.bdir}/{script}")
         self.write_env(env)

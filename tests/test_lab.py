@@ -316,6 +316,61 @@ class T(unittest.TestCase):
             src._conflict_check(GH([], "dirty"), "o/r", {"pr": 3})
         src._conflict_check(GH([], "clean"), "o/r", {"pr": 3})
 
+    def test_media_build_scan_publish(self):
+        import struct
+        import zlib
+        from lab import media
+        from lab.config import CFG
+        root = os.path.join(TMP, "capjob", "out", "cap")
+        w, h = 4, 2
+        for slot, bad in (("glmark2", "0"), ("supertuxkart", "1")):
+            d = os.path.join(root, slot)
+            os.makedirs(d, exist_ok=True)
+            open(f"{d}/meta", "w").write(f"w={w}\nh={h}\nframes=3\nfps=7.5\nfps_samples=20\n")
+            open(f"{d}/health", "w").write(f"timeouts=0\nfaults={bad}\nresets=0\n")
+            open(f"{d}/still.rgba", "wb").write(bytes(range(w * h * 4)))
+        job = type("J", (), {"dir": os.path.join(TMP, "capjob"), "b": inventory.box("ce5300-a"),
+                             "params": {"ref": "dev", "cand_sha": "ab" * 20}})()
+        CFG["capture"] = {"core": "sgx545", "box": "ce5300-a", "repo": "o/r", "branch": "dev", "hour_utc": 0}
+        os.makedirs(os.path.join(TMP, "capout"), exist_ok=True)
+        from lab import service
+        real_have, real_fits = media.have, service._fits
+        media.have, service._fits = (lambda t: False), (lambda b, t, p: True)   # no encoders: PNG fallback
+        try:
+            files, entries, notes = media.build(job, os.path.join(TMP, "capout"))
+            self.assertEqual(list(files), ["glmark2.png"])
+            self.assertTrue(files["glmark2.png"].startswith(b"\x89PNG"))
+            self.assertIn("supertuxkart: not published", notes[0])
+            e = entries[0]
+            self.assertEqual((e["slot"], e["fps"], e["width"], e["taken"]),
+                             ("glmark2", 7.5, 4, f"dev abababab, {inventory.box('ce5300-a')['public_name']}, 7.5 FPS"))
+            m = media.merge("sgx545", entries)
+            self.assertEqual([x["file"] for x in m["frames"]], ["glmark2.png"])
+            n = len(zlib.decompress(files["glmark2.png"][8 + 25 + 8:-12])) if False else 1
+            sent = []
+
+            class GH:
+                def upload_asset(self, repo, tag, name, data, ctype="application/json"):
+                    sent.append((repo, tag, name))
+                    return "u"
+
+                def get(self, path):
+                    if "/tags" in path:
+                        return [{"name": "v0.4.0", "commit": {"sha": "t" * 40}}]
+                    return {"sha": "h" * 40}
+            media.publish(files, m, GH())
+            self.assertEqual(sent, [("o/r", "lab-data-media", "glmark2.png"), ("o/r", "lab-data-media", "media.json")])
+            media.scan(GH())                    # a new tag first, then the daily head capture
+            media.scan(GH())
+            self.assertEqual(len(db.q("SELECT id FROM jobs WHERE type='capture'")), 1)
+            db.conn().execute("UPDATE jobs SET status='done' WHERE type='capture'")
+            media.scan(GH())
+            rows = [json.loads(r["params"])["ref"] for r in db.q("SELECT params FROM jobs WHERE type='capture' ORDER BY id")]
+            self.assertEqual(rows, ["v0.4.0", "dev"])
+        finally:
+            media.have, service._fits = real_have, real_fits
+            CFG["capture"] = None
+
     def test_history_scan_point_publish(self):
         from lab import history
         from lab.config import CFG

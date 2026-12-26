@@ -9,11 +9,12 @@ from .plugins import sources
 from .plugins.reporters import reporter
 from .jobs.base import run_job
 from .jobs.bench import Bench
+from .jobs.capture import Capture
 from .jobs.custom import Custom
 from .jobs.gate import Gate
 from .jobs.smoke import Smoke
 
-TYPES = {"gate": Gate, "bench": Bench, "smoke": Smoke, "custom": Custom}
+TYPES = {"gate": Gate, "bench": Bench, "smoke": Smoke, "custom": Custom, "capture": Capture}
 ACTIVE = ("queued", "resolving", "waiting-box", "running", "cancelling")
 _threads = {}
 
@@ -105,6 +106,8 @@ def _fits(b, type_, p):
         shape = "cases" if type_ == "gate" else "metrics"
         if not inventory.suites_of(b, shape) or not b["sources"].get("userspace"):
             return False
+    if type_ == "capture" and not any(x[1].plugin_name == "x-apps" for x in inventory.suites_of(b, "metrics")):
+        return False
     if type_ == "smoke" and "smoke" not in b["suites"]:
         return False
     if type_ == "custom" and p.get("with_kits") and not b["sources"].get("userspace"):

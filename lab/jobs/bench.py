@@ -13,15 +13,6 @@ class Bench(Job):
         super().__init__(row, b)
         self.quiet_wanted = True
 
-    def stage_apps(self, suites):
-        files = [f for _, s in suites for f in s.stage(self)]
-        if not files:
-            return
-        self.box.run(f"mkdir -p {self.bdir}/apps", timeout=30)
-        for local, name in files:
-            self.box.push(local, f"{self.bdir}/apps/{name}")
-        self.log(f"apps staged: {' '.join(n for _, n in files)}")
-
     def suites(self):
         want = self.params.get("suites") or []
         s = [x for x in inventory.suites_of(self.b, "metrics") if x[0] in want or (not want and not x[1].opt_in)]
