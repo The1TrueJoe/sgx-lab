@@ -31,7 +31,7 @@ class Bench(Job):
 
     def resolve(self):
         roles = [x.conf["source"] for _, x in self.suites() if x.conf.get("source")]
-        self.builds = builds.resolve_userspace(self, roles=roles)
+        self.builds = builds.resolve_userspace(self, ("cand",) if self.params.get("history") else ("base", "cand"), roles=roles)
 
     def execute(self):
         suites = self.suites()
@@ -42,7 +42,8 @@ class Bench(Job):
         self.stage_apps(suites)
         self.bp.release_gpu(self)
         self.phase("run-bench")
-        env = {"KITS": "base cand", "ROUNDS": self.params.get("rounds", 6), "SECS": self.params.get("secs", 5),
+        hist = bool(self.params.get("history"))
+        env = {"KITS": "cand" if hist else "base cand", "ROUNDS": self.params.get("rounds", 6), "SECS": self.params.get("secs", 5),
                "PARTS": " ".join(s.part for _, s in suites)}
         for _, s in suites:
             env.update(s.env(self, ["base", "cand"]))
@@ -52,6 +53,19 @@ class Bench(Job):
         qf = os.path.join(self.dir, "out", "quiet.txt")
         if self.quiet_state.get("chrt"):
             self.quiet_state["chrt_applied"] = os.path.exists(qf)
+        if hist:
+            from .. import history
+            p = history.record(self)
+            url = None
+            if p:
+                try:
+                    url = history.publish()
+                except Exception as e:
+                    self.log(f"history: publish failed: {e}", "warn")
+            self.result = {"rc": rc, "history": p, "published": url, "quiet": self.quiet_state, "wear": self.wear,
+                           "builds": self.params.get("builds", {}), "verdict": "success" if p and rc == 0 else "error"}
+            self.cleanup_board()
+            return
         lower = {m for _, s in suites for m in s.lower_better}
         metrics = compare.metrics(parse_bench(os.path.join(self.dir, "out")), lower,
                                   self.params.get("min_pct", 2.0), self.params.get("k", 3.0))

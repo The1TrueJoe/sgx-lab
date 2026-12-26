@@ -10,7 +10,7 @@ PR code never runs on the lab host: jobs fetch CI artifacts (data) and run them 
 import re
 import time
 import traceback
-from . import db, report
+from . import history, db, report
 from .config import CFG
 from .github import GH, GitHubError, token_expiry
 
@@ -138,6 +138,15 @@ def loop():
             poll_once(gh)
             db.gh_set("poller-last", {"t": time.time(), "rate_remaining": gh.remaining})
             warn_token()
+            try:
+                history.scan(gh)
+            except GitHubError:
+                raise
+            except Exception:
+                day = time.strftime("%Y-%m-%d", time.gmtime())
+                if db.gh_get("history-err") != day:
+                    db.gh_set("history-err", day)
+                    db.event("history scan: " + traceback.format_exc(), level="warn")
         except GitHubError as e:
             db.gh_set("poller-last", {"t": time.time(), "error": str(e)[:300]})
         except Exception:

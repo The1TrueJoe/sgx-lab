@@ -55,6 +55,31 @@ class GH:
                     continue
                 raise GitHubError(f"{method} {path}: {e}") from e
 
+    def upload_asset(self, repo, tag, name, data, ctype="application/json"):
+        """Replace asset NAME on release TAG (a prerelease, created if missing); the public download URL."""
+        try:
+            rel = self.get(f"/repos/{repo}/releases/tags/{tag}")
+        except GitHubError as e:
+            if " 404 " not in str(e):
+                raise
+            rel = self.req("POST", f"/repos/{repo}/releases", {"tag_name": tag, "name": tag, "prerelease": True,
+                           "body": "Rolling data release published by the lab. Not a software release."})
+        for a in rel.get("assets", []):
+            if a["name"] == name:
+                self.req("DELETE", f"/repos/{repo}/releases/assets/{a['id']}")
+        url = f"https://uploads.github.com/repos/{repo}/releases/{rel['id']}/assets?name={name}"
+        r = urllib.request.Request(url, data=data, method="POST")
+        r.add_header("Authorization", f"Bearer {self.token}")
+        r.add_header("Accept", "application/vnd.github+json")
+        r.add_header("Content-Type", ctype)
+        r.add_header("User-Agent", "sgx-lab")
+        try:
+            with urllib.request.urlopen(r, timeout=120) as resp:
+                out = json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            raise GitHubError(f"upload {name}: {e.code} {e.read()[:300]!r}") from e
+        return out.get("browser_download_url")
+
     def _note_expiry(self, v):
         if v and v != getattr(self, "_exp", None):
             self._exp = v

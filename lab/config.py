@@ -24,6 +24,7 @@ DEFAULTS = {
     "allow_authors": [],
     "maintainers": [],
     "approve_label": "lab: approve",
+    "history": None,                 # perf history of the base branch (lab/history.py)
     "rerun_label": "lab: rerun",     # a maintainer's: run the PR head's finished lab jobs again
     "wait_box_hours": 8,             # a job no board took in this time ends as error
     "live_cores": [],            # cores whose PR labels the lab acts on (none until proven end to end)

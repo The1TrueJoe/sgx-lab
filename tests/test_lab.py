@@ -287,6 +287,50 @@ class T(unittest.TestCase):
         finally:
             CFG["live_cores"], CFG["allow_authors"] = [], []
 
+    def test_history_scan_point_publish(self):
+        from lab import history
+        from lab.config import CFG
+        out = os.path.join(TMP, "histjob", "out")
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, "bench.txt"), "w") as f:
+            for r, v in enumerate((100.0, 102.0, 101.0), 1):
+                f.write(f"R{r} cand micro-fill {v}\nR{r} cand bigscene-ms {v + 1}\n")
+        job = type("J", (), {"dir": os.path.dirname(out), "id": 7, "b": inventory.box("ce5300-a"), "quiet_state": {"stopped": ["x"]},
+                             "params": {"cand_sha": "ab" * 20, "rounds": 3,
+                                        "history_meta": {"date": "2026-12-25T10:00:00Z", "pr": 5, "branch": "dev"}}})()
+        CFG["history"] = {"core": "sgx545", "box": "ce5300-a", "branch": "dev", "repo": "o/r", "repo_src": "o/src"}
+        try:
+            p = history.record(job)
+            self.assertEqual((p["sha"], p["values"]["micro-fill"], p["spread"]["micro-fill"], p["quiet"], p["pr"]),
+                             ("abababab", 101.0, 1.0, True, 5))
+            doc = history.document("sgx545")
+            self.assertEqual(doc["points"][0]["sha"], "abababab")
+            self.assertEqual(doc["board"], inventory.box("ce5300-a")["public_name"])
+            self.assertEqual([m["id"] for m in doc["metrics"]], ["micro-fill", "bigscene-ms"])
+            self.assertEqual(doc["metrics"][1]["better"], "lower")
+            uploaded = {}
+
+            class GH:
+                def get(self, path):
+                    if "/pulls" in path:
+                        return [{"number": 9}]
+                    return [{"sha": "ab" * 20, "commit": {"committer": {"date": "d"}}},
+                            {"sha": "cd" * 20, "commit": {"committer": {"date": "2026-12-25T11:00:00Z"}}}]
+
+                def upload_asset(self, repo, tag, name, data):
+                    uploaded.update(repo=repo, tag=tag, name=name, n=len(data))
+                    return "https://x/y"
+            history.scan(GH())          # ab.. has a point; cd.. is queued once, with its date and PR
+            (j,) = db.q("SELECT id, params FROM jobs WHERE requester='history'")
+            pj = json.loads(j["params"])
+            self.assertEqual((pj["cand_sha"], pj["history_meta"]["pr"], pj["history"]), ("cd" * 20, 9, True))
+            history.scan(GH())          # one at a time
+            self.assertEqual(len(db.q("SELECT id FROM jobs WHERE requester='history'")), 1)
+            self.assertEqual(history.publish(GH()), "https://x/y")
+            self.assertEqual((uploaded["repo"], uploaded["tag"], uploaded["name"]), ("o/r", "lab-data", "perf-sgx545.json"))
+        finally:
+            CFG["history"] = None
+
     def test_rerun_label(self):
         """A maintainer's lab: rerun queues the head's finished jobs again; a bot's does nothing."""
         from lab import poller
