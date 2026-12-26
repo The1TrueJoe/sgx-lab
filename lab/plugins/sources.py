@@ -131,6 +131,18 @@ def pack(artdir, members, out_tgz, root, deb=None, deb_root="opt/sgx"):
     return head
 
 
+def path_match(name, pats):
+    """GitHub workflow `paths:` globs: ** crosses directories, * does not."""
+    import re
+    for pat in pats:
+        if pat.startswith("!"):
+            continue
+        rx = re.escape(pat).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+        if re.fullmatch(rx, name) or (not pat.endswith("*") and name.startswith(pat.rstrip("/") + "/")):
+            return True
+    return False
+
+
 def md5(path):
     h = hashlib.md5()
     with open(path, "rb") as f:
@@ -243,6 +255,59 @@ class GitHubActions(Source):
                             os.unlink(z)
         return d, {"run": run["id"], "sha": run["head_sha"], "source": f"{repo} {wf}"}
 
+    def _conflict_check(self, gh, repo, p):
+        """GitHub runs no pull_request workflow on a PR that conflicts with its base: say so instead of waiting."""
+        pr = p.get("pr")
+        if not pr:
+            return
+        try:
+            st = gh.get(f"/repos/{repo}/pulls/{int(pr)}").get("mergeable_state")
+        except Exception:
+            return
+        if st == "dirty":
+            raise Missing("no CI build: the PR conflicts with its base, so GitHub runs no PR workflows on it; "
+                          "merge the base into the branch")
+
+    def _same_paths_run(self, gh, repo, wf, sha, p):
+        """A commit the workflow's `paths:` filter skipped has no run: use the newest successful run on the base
+        branch whose commit differs from this one only outside those paths (the build would be identical)."""
+        from urllib.parse import quote
+        pats = self._workflow_paths(gh, repo, wf, sha)
+        if not pats:
+            return None
+        br = p.get("base_branch") or self.conf.get("branch", "dev")
+        runs = gh.get(f"/repos/{repo}/actions/workflows/{quote(wf)}/runs?branch={quote(br)}&status=success&per_page=8")
+        for r in runs.get("workflow_runs", []):
+            if r["event"] not in ("push", "workflow_dispatch", "schedule"):
+                continue
+            try:
+                cmp = gh.get(f"/repos/{repo}/compare/{r['head_sha']}...{sha}?per_page=100")
+            except Exception:
+                continue
+            files = [f["filename"] for f in cmp.get("files", [])]
+            if len(files) >= 100 or cmp.get("status") == "diverged" and not files:
+                continue
+            if not any(path_match(f, pats) for f in files):
+                return r
+        return None
+
+    def _workflow_paths(self, gh, repo, wf, sha):
+        import base64
+        import yaml
+        try:
+            c = gh.get(f"/repos/{repo}/contents/.github/workflows/{wf}?ref={sha}")
+            doc = yaml.safe_load(base64.b64decode(c["content"]))
+        except Exception:
+            return None
+        on = doc.get(True, doc.get("on")) or {}
+        out = []
+        for ev in ("push", "pull_request"):
+            e = on.get(ev) if isinstance(on, dict) else None
+            if not isinstance(e, dict) or not e.get("paths"):
+                return None            # an event with no filter builds every commit: nothing to reuse
+            out += e["paths"]
+        return out
+
     def _find_run(self, gh, repo, wf, side, rid, sha, p):
         from urllib.parse import quote
         if rid:
@@ -251,6 +316,10 @@ class GitHubActions(Source):
             runs = gh.get(f"/repos/{repo}/actions/runs?head_sha={quote(sha)}&per_page=50").get("workflow_runs", [])
             mine = [r for r in runs if r["path"].endswith("/" + wf)]
             if not mine:
+                same = self._same_paths_run(gh, repo, wf, sha, p)
+                if same:
+                    return same
+                self._conflict_check(gh, repo, p)
                 raise NotReady(f"no {wf} run for {sha[:8]} yet")
             ok = [r for r in mine if r["status"] == "completed" and r["conclusion"] == "success"]
             if ok:

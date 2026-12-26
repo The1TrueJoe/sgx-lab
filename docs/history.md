@@ -8,7 +8,7 @@ Config (lab.yaml):
 ```yaml
 history:
   core: sgx545            # which core's history this is
-  box: ea3v1              # the one board every point is measured on (points on different boards do not compare)
+  box: <board>              # the one board every point is measured on (points on different boards do not compare)
   branch: dev
   scan_commits: 10        # how many recent commits the poller looks at; older ones are never back-filled
   rounds: 5

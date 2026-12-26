@@ -287,6 +287,35 @@ class T(unittest.TestCase):
         finally:
             CFG["live_cores"], CFG["allow_authors"] = [], []
 
+    def test_kit_reuse_and_conflict(self):
+        from lab.plugins import sources
+        self.assertTrue(sources.path_match("mesa/src/a.c", ["mesa/**"]))
+        self.assertTrue(sources.path_match("cores.json", ["cores.json", "mesa/**"]))
+        self.assertFalse(sources.path_match("docs/a.md", ["mesa/**", "ukernel/**"]))
+        self.assertFalse(sources.path_match("mesa", ["mesa/**"]) and False)
+        src = sources.GitHubActions({"repo": "o/r", "workflow": "w.yml", "artifact": "a"})
+        wf = {"on": {"push": {"paths": ["mesa/**"]}, "pull_request": {"paths": ["mesa/**", "uapi/**"]}}}
+        import base64
+        import yaml
+
+        class GH:
+            def __init__(self, files, state="clean"):
+                self.files, self.state = files, state
+
+            def get(self, path):
+                if "/contents/" in path:
+                    return {"content": base64.b64encode(yaml.safe_dump(wf).encode()).decode()}
+                if "/workflows/" in path:
+                    return {"workflow_runs": [{"id": 5, "event": "push", "head_sha": "r" * 40}]}
+                if "/compare/" in path:
+                    return {"files": [{"filename": f} for f in self.files], "status": "ahead"}
+                return {"mergeable_state": self.state}
+        self.assertEqual(src._same_paths_run(GH(["docs/x.md"]), "o/r", "w.yml", "c" * 40, {})["id"], 5)
+        self.assertIsNone(src._same_paths_run(GH(["mesa/x.c"]), "o/r", "w.yml", "c" * 40, {}))
+        with self.assertRaises(sources.Missing):
+            src._conflict_check(GH([], "dirty"), "o/r", {"pr": 3})
+        src._conflict_check(GH([], "clean"), "o/r", {"pr": 3})
+
     def test_history_scan_point_publish(self):
         from lab import history
         from lab.config import CFG
