@@ -20,6 +20,8 @@ LABEL = re.compile(r"^(gate|bench|smoke):\s*(sgx\d{3})$")
 def wanted(labels):
     """[(type, core)] the labels ask for."""
     out = [LABEL.match(l).groups() for l in labels if LABEL.match(l)]
+    if CFG.get("bench_with_gate"):       # a gated PR gets its perf run too: the fast lane's verdict needs it
+        out += [("bench", c) for t, c in out if t == "gate" and ("bench", c) not in out]
     live = CFG.get("live_cores")
     return [(t, c) for t, c in out if live is None or c in live]
 

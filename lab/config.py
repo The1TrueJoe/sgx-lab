@@ -24,6 +24,7 @@ DEFAULTS = {
     "allow_authors": [],
     "maintainers": [],
     "approve_label": "lab: approve",
+    "bench_with_gate": False,        # queue the perf run for every PR that gets a gate (the fast lane needs it)
     "history": None,                 # perf history of the base branch (lab/history.py)
     "rerun_label": "lab: rerun",     # a maintainer's: run the PR head's finished lab jobs again
     "wait_box_hours": 8,             # a job no board took in this time ends as error

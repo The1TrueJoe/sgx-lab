@@ -15,8 +15,9 @@ import yaml
 from . import db
 from .config import CFG
 
-PROTECTED = [".github/", "tools/ci/", "tools/lint/", "uapi/", "include/uapi/", "ukernel/*/golden*", "**/golden/**",
-             "**/*xfail*", "**/*expected*fail*", "**/*.expected", "**/expectations/**", "**/lab*.yaml", "**/trusted.yml"]
+PROTECTED = [".github/", "tools/ci/", "tools/lint/", "docs/uapi/", "drm/powervr_sgx/include/uapi/", "ukernel/golden/",
+             "mesa/src/gallium/drivers/sgx/ci/", "**/*-fails.txt", "**/*-flakes.txt", "**/*-skips.txt",
+             "**/*-xfail.txt", "**/*expected*", "**/*golden*"]   # the same list as FAST_PROTECTED in the repo's tools/ci/automerge.py
 
 
 def conf():

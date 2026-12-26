@@ -444,6 +444,18 @@ class T(unittest.TestCase):
             CFG["history"] = CFG["regress"] = None
             db.gh_set("regress:sgx545", None)
 
+    def test_bench_with_gate(self):
+        from lab import poller
+        from lab.config import CFG
+        CFG["live_cores"] = ["sgx545"]
+        try:
+            self.assertEqual(poller.wanted(["gate: sgx545"]), [("gate", "sgx545")])
+            CFG["bench_with_gate"] = True
+            self.assertEqual(sorted(poller.wanted(["gate: sgx545"])), [("bench", "sgx545"), ("gate", "sgx545")])
+            self.assertEqual(sorted(poller.wanted(["gate: sgx545", "bench: sgx545"])), [("bench", "sgx545"), ("gate", "sgx545")])
+        finally:
+            CFG["bench_with_gate"], CFG["live_cores"] = False, []
+
     def test_fastlane_decision(self):
         import base64
         from lab import fastlane
@@ -451,7 +463,8 @@ class T(unittest.TestCase):
         self.assertTrue(fastlane.is_protected(".github/workflows/x.yml"))
         self.assertTrue(fastlane.is_protected("tools/ci/expected-fails.txt"))
         self.assertTrue(fastlane.is_protected("mesa/src/sgx/ci/gles2-xfail.txt"))
-        self.assertTrue(fastlane.is_protected("ukernel/sgx530/golden.bin"))
+        self.assertTrue(fastlane.is_protected("ukernel/golden/sgx530.sha256"))
+        self.assertTrue(fastlane.is_protected("docs/uapi/powervr_sgx_drm.h"))
         self.assertFalse(fastlane.is_protected("mesa/src/gallium/drivers/sgx/sgx_draw.c"))
         sha = "e" * 40
         pr = {"number": 400, "user": {"login": "andrew"}, "base": {"ref": "dev"}, "head": {"sha": sha, "repo": {"full_name": CFG["repo"]}}}
