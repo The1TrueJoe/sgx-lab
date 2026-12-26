@@ -38,3 +38,11 @@ The repository's `tools/ci/automerge.py` (powervr_sgx #783 and #784): into `dev`
 description starts with `no review needed`, a maintainer's account posted it, the author is a maintainer or in
 `.github/trusted.yml`, and no protected path changed (the same list as `fastlane.PROTECTED`). Any other state:
 the existing rules.
+
+## Fork approvals
+
+A fork's code runs on a board only for an author in the base branch's `.github/trusted.yml` or after a person
+with write access applied `lab: approve` (or the job's own label). The approval counts only if the head commit
+already had a CI run when the label went on (`poller.head_first_seen`): a push between a maintainer's review and
+the lab's poll never rides on it. The lab takes `lab: approve` off when it queues the jobs, so each new push
+needs a fresh one. A label a bot applied never approves.

@@ -43,22 +43,38 @@ def is_bot(actor):
     return actor.get("type") == "Bot" or (actor.get("login") or "").endswith("[bot]")
 
 
-def label_approver(gh, repo, number, label, allow=()):
+def head_first_seen(gh, repo, sha):
+    """When CI first saw this head commit (its earliest workflow run), else None. A push starts runs at once, so a
+    head with no run before a label was applied was pushed after it."""
+    try:
+        runs = gh.get(f"/repos/{repo}/actions/runs?head_sha={sha}&per_page=100").get("workflow_runs", [])
+    except GitHubError:
+        return None
+    return min((r["created_at"] for r in runs), default=None)
+
+
+def label_approver(gh, repo, number, label, allow=(), head=None):
     """Who last applied `label`, if a person with write access (or listed in allow); else None. A label a
-    bot applied (or re-applied after a person) never approves fork code."""
-    actor, page = None, 1
+    bot applied (or re-applied after a person) never approves fork code. With head (the PR's head sha): only
+    if that commit was already on the pull request when the label went on, so a push between a maintainer's
+    review and the lab's poll cannot ride on the approval."""
+    actor, when, page = None, None, 1
     while page <= 5:
         ev = gh.get(f"/repos/{repo}/issues/{number}/events?per_page=100&page={page}")
         for e in ev:
             if e.get("event") == "labeled" and e.get("label", {}).get("name") == label:
                 a = e.get("actor") or {}
-                actor = None if is_bot(a) else a.get("login")
+                actor, when = (None, None) if is_bot(a) else (a.get("login"), e.get("created_at"))
         if len(ev) < 100:
             break
         page += 1
-    if actor and (actor in allow or gh.permission(repo, actor) in ("admin", "maintain", "write")):
-        return actor
-    return None
+    if not (actor and (actor in allow or gh.permission(repo, actor) in ("admin", "maintain", "write"))):
+        return None
+    if head:
+        seen = head_first_seen(gh, repo, head)
+        if not (seen and when and seen <= when):
+            return None
+    return actor
 
 
 def poll_once(gh, rep=None):
@@ -87,11 +103,11 @@ def poll_once(gh, rep=None):
         approver, by = None, {}
         if not ok:
             if approve in labels:
-                approver = label_approver(gh, repo, n, approve)
+                approver = label_approver(gh, repo, n, approve, head=sha)
             if not approver:
                 for typ, core in list(jobs):
                     name = next(l for l in labels if LABEL.match(l) and LABEL.match(l).groups() == (typ, core))
-                    who = label_approver(gh, repo, n, name, allow=CFG["allow_authors"])
+                    who = label_approver(gh, repo, n, name, allow=CFG["allow_authors"], head=sha)
                     if who:
                         by[(typ, core)] = f"labeled by {who}"
                         continue

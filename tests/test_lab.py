@@ -269,10 +269,15 @@ class T(unittest.TestCase):
             def pending(self, row, desc=""):
                 pend.append(desc)
 
+        run_at = ["2026-01-01T00:00:05Z"]
+
         class GH:
             def get(self, path):
                 if "/events" in path:
-                    return [{"event": "labeled", "label": {"name": "gate: sgx545"}, "actor": actor}]
+                    return [{"event": "labeled", "label": {"name": "gate: sgx545"}, "actor": actor,
+                             "created_at": "2026-01-01T00:00:10Z"}]
+                if "/actions/runs" in path:
+                    return {"workflow_runs": [{"created_at": run_at[0]}]}
                 return [pr]
 
             def permission(self, repo, user):
@@ -281,7 +286,11 @@ class T(unittest.TestCase):
             poller.poll_once(GH(), Rep({}))
             self.assertEqual(db.q("SELECT id FROM jobs WHERE pr=88"), [])
             self.assertEqual(len(pend), 1)
-            actor = {"login": "contrib", "type": "User"}            # the author labels it: allowed
+            actor = {"login": "contrib", "type": "User"}            # the author labels it: allowed...
+            run_at[0] = "2026-01-01T00:00:20Z"                      # ...unless the head was pushed after the label
+            poller.poll_once(GH(), Rep({}))
+            self.assertEqual(db.q("SELECT id FROM jobs WHERE pr=88"), [])
+            run_at[0] = "2026-01-01T00:00:05Z"
             poller.poll_once(GH(), Rep({}))
             self.assertEqual(len(db.q("SELECT id FROM jobs WHERE pr=88")), 1)
         finally:
