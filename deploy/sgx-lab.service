@@ -12,7 +12,8 @@ RestartSec=20
 # the lab never runs PR code itself: no privileges, read-only system
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/srv/sgx-lab /home/sgxlab/.config/sgx-lab
+# the GUI's SSH keys page edits ~/.ssh/authorized_keys (docs/gui.md)
+ReadWritePaths=/srv/sgx-lab /home/sgxlab/.config/sgx-lab /home/sgxlab/.ssh
 PrivateTmp=yes
 MemoryMax=900M
 

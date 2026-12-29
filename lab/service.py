@@ -4,7 +4,7 @@ import threading
 import time
 import traceback
 from .config import CFG
-from . import db, httpd, inventory, leases, poller
+from . import db, httpd, inventory, leases, poller, terminal
 from .poller import STALE
 from .plugins import sources
 from .plugins.reporters import reporter
@@ -203,6 +203,7 @@ def recover():
 
 def serve():
     recover()
+    terminal.release_stale()
     for m in leases.migrate_mkdir_leases():
         print(f"mkdir-lock hold on {m['box']} is now lease {m['lease']} ({m['holder']})", flush=True)
     httpd.start()

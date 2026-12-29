@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sgx-lab</title>
+<link rel="stylesheet" href="/vendor/xterm.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div id="login" hidden>
+  <form id="loginform" autocomplete="on">
+    <h1>sgx-lab</h1>
+    <label>User <input name="user" autocomplete="username" autofocus required></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+    <button type="submit" class="primary">Sign in</button>
+    <p id="loginerr" class="err"></p>
+  </form>
+</div>
+<div id="app" hidden>
+  <header>
+    <b>sgx-lab</b>
+    <nav>
+      <a href="#boards" data-tab="boards">Boards</a>
+      <a href="#usage" data-tab="usage">Usage</a>
+      <a href="#jobs" data-tab="jobs">Queue</a>
+      <a href="#term" data-tab="term">Terminal</a>
+      <a href="#keys" data-tab="keys">SSH keys</a>
+    </nav>
+    <span class="grow"></span>
+    <span id="who" class="dim"></span>
+    <button id="logout">Sign out</button>
+  </header>
+  <main>
+    <div id="banner" class="notice" hidden></div>
+    <section id="tab-boards"><div id="cards" class="cards"></div></section>
+    <section id="tab-usage">
+      <div class="bar"><h2>Usage</h2><span class="dim">UTC days. Click a day to see its timeline.</span>
+        <span class="grow"></span><label>Days <select id="udays"><option>7</option><option selected>14</option><option>30</option></select></label></div>
+      <div class="legend"><i class="k-job"></i>jobs <i class="k-lease"></i>leases <i class="k-idle"></i>idle</div>
+      <div id="ustats"></div>
+      <div id="ucharts"></div>
+      <h3 id="dayhead"></h3>
+      <div id="daystrips"></div>
+    </section>
+    <section id="tab-jobs">
+      <div class="bar"><h2>Queue</h2></div>
+      <div id="jobtables"></div>
+    </section>
+    <section id="tab-term">
+      <div class="bar"><h2>Terminal</h2>
+        <select id="termtarget"></select>
+        <button id="termopen" class="primary">Open</button><button id="termclose" disabled>Close</button>
+        <span id="termstatus" class="dim"></span></div>
+      <p class="dim">A board terminal takes a normal lease on the board first and gives it back when closed.</p>
+      <div id="termbox"></div>
+    </section>
+    <section id="tab-keys">
+      <div class="bar"><h2>SSH keys</h2></div>
+      <p class="dim">Public keys that may log in to the lab host. Private keys are never shown.</p>
+      <div id="keybox"></div>
+    </section>
+  </main>
+</div>
+<dialog id="dlg"><form method="dialog"><p id="dlgmsg"></p><div class="row"><button value="no">Cancel</button><button value="yes" class="primary" id="dlgyes">OK</button></div></form></dialog>
+<div id="toast" hidden></div>
+<script src="/vendor/xterm.js"></script>
+<script src="/vendor/addon-fit.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

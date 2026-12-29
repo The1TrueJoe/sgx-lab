@@ -69,6 +69,7 @@ A core goes live (its labels start queueing jobs) once it has run end to end; se
 - [Flash wear](docs/flash-wear.md)
 - [GitHub integration](docs/github.md): labels, statuses, who can trigger a run
 - [Credentials](docs/credentials.md): the encrypted store and what to create
+- [Web GUI](docs/gui.md): boards, usage timeline, queue, SSH keys, terminal
 - [MCP server](docs/mcp.md) and [operations](docs/operations.md)
 
 ## License
