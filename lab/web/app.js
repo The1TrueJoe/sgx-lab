@@ -75,8 +75,9 @@ async function loadBoards() {
         ${b.written.length ? `<span>Written</span><span>${b.written.map(w => `job ${w.job}: ${(w.bytes / 1048576).toFixed(1)} MB`).join("<br>")}</span>` : ""}
         ${b.waiting ? `<span>In line</span><span>${b.waiting}</span>` : ""}
         ${b.note ? `<span>Note</span><span class="err">${esc(b.note)}</span>` : ""}</div>
-      <div class="row"><button onclick="location.hash='#term/${esc(b.name)}'">Terminal</button></div></div></div>`;
+      <div class="row"><button data-term="${esc(b.name)}">Terminal</button></div></div></div>`;
   }).join("");
+  document.querySelectorAll("[data-term]").forEach(b => b.onclick = () => { location.hash = "#term/" + b.dataset.term; });
 }
 
 // usage
