@@ -1366,6 +1366,7 @@ class Web(unittest.TestCase):
             s2.close()
             self.ws_send(s, 2, b"hi\n")
             self.ws_until(f, b"hi")
+            f.close()                                        # the makefile keeps the socket open otherwise
             s.close()
             for _ in range(50):
                 if not leases.get("ce4100-a"):
