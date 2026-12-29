@@ -46,7 +46,7 @@ a rootfs initrd over HTTP.
 Each job snapshots `/proc/diskstats` and, for eMMC, `/sys/block/<dev>/device/{life_time,pre_eol_info}` before
 and after on the same boot, and stores `bytes_written:<partition>` per job. The harness also reads
 `/proc/diskstats` on every poll, so a runaway writer is stopped mid-job, not after. `wear_report` (MCP) and the
-dashboard show budget, life fields, written and charged bytes per job.
+GUI's board cards show budget, life fields, written and charged bytes per job.
 
 The counter covers the whole device, and boards run their own services, which write too. So before a job
 starts the lab samples the device's idle write rate (`idle_sample_secs`, default 60) and records

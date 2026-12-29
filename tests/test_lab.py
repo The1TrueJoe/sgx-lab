@@ -1128,5 +1128,275 @@ class T(unittest.TestCase):
             db.gh_set("history:sgx545", {"points": []})
 
 
+class Web(unittest.TestCase):
+    """The web GUI: auth, same-origin checks, API data, keys, WebSocket terminal."""
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        from http.server import ThreadingHTTPServer
+        from lab import httpd
+        cls.srv = ThreadingHTTPServer(("127.0.0.1", 0), httpd.H)
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.host = f"127.0.0.1:{cls.port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def call(self, method, path, body=None, cookie=None, origin="same", ctype="application/json"):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {}
+        if origin:
+            h["Origin"] = f"http://{self.host}" if origin == "same" else origin
+        if cookie:
+            h["Cookie"] = "sgxlab_session=" + cookie
+        data = None
+        if body is not None:
+            data, h["Content-Type"] = json.dumps(body), ctype
+        c.request(method, path, data, h)
+        r = c.getresponse()
+        raw = r.read()
+        try:
+            out = json.loads(raw)
+        except ValueError:
+            out = raw
+        return r.status, out, r
+
+    def login(self):
+        st, _, r = self.call("POST", "/api/login", {"user": "admin", "password": "admin"})
+        self.assertEqual(st, 200)
+        ck = r.getheader("Set-Cookie")
+        self.assertIn("HttpOnly", ck)
+        self.assertIn("SameSite=Strict", ck)
+        return ck.split(";")[0].split("=", 1)[1]
+
+    def test_ws_accept_key(self):
+        from lab import ws
+        self.assertEqual(ws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+    def test_auth_and_origin(self):
+        self.assertEqual(self.call("GET", "/api/boards")[0], 401)
+        self.assertEqual(self.call("GET", "/")[0], 200)
+        self.assertEqual(self.call("GET", "/vendor/xterm.js")[0], 200)
+        self.assertEqual(self.call("GET", "/../lab/config.py")[0], 404)
+        st, out, _ = self.call("POST", "/api/login", {"user": "admin", "password": "nope"})
+        self.assertEqual(st, 401)
+        self.assertEqual(self.call("POST", "/api/login", {"user": "admin", "password": "admin"}, origin="http://evil.example")[0], 403)
+        self.assertEqual(self.call("POST", "/api/login", {"user": "admin", "password": "admin"}, origin=None)[0], 403)
+        tok = self.login()
+        st, out, _ = self.call("GET", "/api/boards", cookie=tok)
+        self.assertEqual(st, 200)
+        self.assertEqual({b["name"] for b in out}, set(inventory.boxes()))
+        self.assertEqual(self.call("POST", "/api/jobs/1/cancel", {}, cookie=tok, origin="http://evil.example")[0], 403)
+        self.assertEqual(self.call("POST", "/api/jobs/1/cancel", {}, cookie=tok, ctype="text/plain")[0], 400)
+        self.assertEqual(self.call("POST", "/api/logout", {}, cookie=tok)[0], 200)
+        self.assertEqual(self.call("GET", "/api/boards", cookie=tok)[0], 401)
+
+    def test_login_lockout(self):
+        from lab import webapi
+        for _ in range(5):
+            self.assertIsNone(webapi.login("admin", "x", "192.0.2.9"))
+        with self.assertRaises(PermissionError):
+            webapi.login("admin", "admin", "192.0.2.9")
+        self.assertTrue(webapi.login("admin", "admin", "192.0.2.10"))
+
+    def test_credentials_from_config(self):
+        from lab import webapi
+        from lab.config import CFG
+        CFG["gui_user"], CFG["gui_password"] = "root", "s3cret"
+        try:
+            self.assertIsNone(webapi.login("admin", "admin", "192.0.2.11"))
+            self.assertTrue(webapi.login("root", "s3cret", "192.0.2.11"))
+        finally:
+            del CFG["gui_user"], CFG["gui_password"]
+
+    def test_usage_and_stats(self):
+        import time
+        from lab import webapi
+        now = time.time()
+        day0 = now - now % 86400
+        t = max(day0 - 7200, day0 - 86400 + 3600)       # a spot in the past inside the window
+        with db.tx() as c:
+            c.execute("INSERT INTO jobs(type, core, box, status, created, started, finished, result) VALUES "
+                      "('gate','sgx545','ce5300-a','done',?,?,?,?)", (t - 120, t, t + 3600, json.dumps({"verdict": "success"})))
+            jid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        db.event("lease Ltest01 to someone for 30 min: x", box="ce5300-a")
+        db.event("lease Ltest01 released by someone", box="ce5300-a")
+        u = webapi.usage(3)
+        b = u["boards"]["ce5300-a"]
+        self.assertEqual(len(b["daily"]), 3)
+        self.assertGreaterEqual(sum(d["jobs"] for d in b["daily"]), 3500)
+        self.assertEqual(sum(d["n_jobs"] for d in b["daily"]), 1)
+        self.assertEqual(b["daily"][int((t - u["t0"]) // 86400)]["wait"], 120)
+        self.assertTrue(any(s["kind"] == "lease" for s in b["segments"]))
+        self.assertGreater(b["stats"]["busy_window_pct"], 0)
+        self.assertEqual(b["stats"]["mean_wait_window_s"], 120)
+        self.assertEqual({j["id"]: j["verdict"] for j in webapi.jobs()["recent"]}[jid], "success")
+        self.assertEqual(webapi.job(jid)["verdict"], "success")
+
+    def test_cancel_via_api(self):
+        with db.tx() as c:
+            c.execute("INSERT INTO jobs(type, core, box, status, created) VALUES ('smoke','sgx545','ce5300-a','queued',?)", (0,))
+            jid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        tok = self.login()
+        st, out, _ = self.call("POST", f"/api/jobs/{jid}/cancel", {}, cookie=tok)
+        self.assertEqual((st, out["status"]), (200, "cancelling"))
+        self.assertEqual(db.one("SELECT status FROM jobs WHERE id=?", jid)["status"], "cancelling")
+        self.assertTrue(db.one("SELECT 1 FROM events WHERE job_id=? AND msg LIKE 'cancel requested from the web GUI%'", jid))
+        st, out, _ = self.call("POST", f"/api/jobs/{jid}/cancel", {"x": 1}, cookie=tok)
+        self.assertEqual(st, 200)
+        self.assertEqual(self.call("GET", f"/api/jobs/{jid}", cookie=tok)[1]["id"], jid)
+
+    def test_keys(self):
+        import base64
+        import struct
+        from lab import sshkeys
+        from lab.config import CFG
+
+        def key(n):
+            t = b"ssh-ed25519"
+            blob = struct.pack("!I", len(t)) + t + struct.pack("!I", 32) + bytes([n]) * 32
+            return f"ssh-ed25519 {base64.b64encode(blob).decode()} k{n}"
+        p = os.path.join(TMP, "authorized_keys")
+        with open(p, "w") as f:
+            f.write(key(1) + "\n")
+        CFG["authorized_keys"] = p
+        try:
+            self.assertTrue(sshkeys.writable())
+            tok = self.login()
+            st, out, _ = self.call("POST", "/api/keys", {"key": key(2), "comment": "laptop"}, cookie=tok)
+            self.assertEqual(st, 200)
+            fp = out["fingerprint"]
+            self.assertTrue(fp.startswith("SHA256:"))
+            self.assertEqual(len(self.call("GET", "/api/keys", cookie=tok)[1]["keys"]), 2)
+            for bad in (key(2), "ssh-ed25519 AAAA", "-----BEGIN OPENSSH PRIVATE KEY-----", 'command="x" ' + key(3), key(3) + "\n" + key(4)):
+                self.assertEqual(self.call("POST", "/api/keys", {"key": bad}, cookie=tok)[0], 400, bad)
+            self.assertEqual(self.call("DELETE", "/api/keys/" + fp, {}, cookie=tok)[0], 200)
+            last = sshkeys.listing()[0]["fingerprint"]
+            self.assertEqual(self.call("DELETE", "/api/keys/" + last, {}, cookie=tok)[0], 400)      # never the last key
+            self.assertEqual(self.call("DELETE", "/api/keys/SHA256:nope", {}, cookie=tok)[0], 404)
+            self.assertTrue(db.one("SELECT 1 FROM events WHERE msg LIKE 'authorized key removed%'"))
+            self.assertNotIn("PRIVATE", json.dumps(self.call("GET", "/api/keys", cookie=tok)[1]))
+        finally:
+            del CFG["authorized_keys"]
+
+    def ws_open(self, path, tok, origin="same"):
+        import base64
+        import socket
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        h = [f"GET {path} HTTP/1.1", f"Host: {self.host}", "Upgrade: websocket", "Connection: Upgrade",
+             "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: " + base64.b64encode(os.urandom(16)).decode()]
+        if origin:
+            h.append("Origin: " + (f"http://{self.host}" if origin == "same" else origin))
+        if tok:
+            h.append("Cookie: sgxlab_session=" + tok)
+        s.sendall(("\r\n".join(h) + "\r\n\r\n").encode())
+        f = s.makefile("rb")
+        status = f.readline().decode()
+        while f.readline() not in (b"\r\n", b""):
+            pass
+        return s, f, status
+
+    @staticmethod
+    def ws_send(s, op, data):
+        import struct
+        mask = os.urandom(4)
+        h = struct.pack("!BB", 0x80 | op, 0x80 | len(data)) + mask
+        s.sendall(h + bytes(b ^ mask[i & 3] for i, b in enumerate(data)))
+
+    @staticmethod
+    def ws_read(f):
+        import struct
+        b0, b1 = f.read(2)
+        n = b1 & 0x7F
+        if n == 126:
+            n = struct.unpack("!H", f.read(2))[0]
+        return b0 & 0x0F, f.read(n)
+
+    def ws_until(self, f, needle, ops=(1, 2)):
+        got = b""
+        for _ in range(200):
+            op, d = self.ws_read(f)
+            if op == 8:
+                break
+            got += d
+            if needle in got:
+                return got
+        self.fail(f"no {needle!r} in {got!r}")
+
+    def test_terminal_origin_and_login(self):
+        tok = self.login()
+        self.assertIn("401", self.ws_open("/ws/term?target=lab", None)[2])
+        self.assertIn("403", self.ws_open("/ws/term?target=lab", tok, origin="http://evil.example")[2])
+        self.assertIn("403", self.ws_open("/ws/term?target=lab", tok, origin=None)[2])
+
+    def test_terminal_lab_shell(self):
+        tok = self.login()
+        s, f, st = self.ws_open("/ws/term?target=lab&cols=80&rows=24", tok)
+        self.assertIn("101", st)
+        self.ws_until(f, b"ready")
+        self.ws_send(s, 2, b"echo web-$((20+22))\n")
+        self.ws_until(f, b"web-42")
+        self.ws_send(s, 1, b'{"resize": [120, 40]}')
+        self.ws_send(s, 2, b"stty size\n")
+        self.ws_until(f, b"40 120")
+        s.close()
+
+    def test_terminal_board_lease_and_attention(self):
+        from lab import terminal
+        tok = self.login()
+        db.conn().execute("DELETE FROM leases WHERE box='ce4100-a'")
+        db.conn().execute("DELETE FROM waiters WHERE box='ce4100-a'")
+        leases.set_health("ce4100-a", "ok", "test start")
+        orig = terminal.board_argv
+        terminal.board_argv = lambda n: ["/bin/cat"]
+        try:
+            s, f, st = self.ws_open("/ws/term?target=ce4100-a", tok)
+            self.assertIn("101", st)
+            self.ws_until(f, b"ready")
+            cur = leases.get("ce4100-a")
+            self.assertEqual((cur["kind"], cur["purpose"]), ("interactive", "web terminal"))
+            # a second terminal while the first holds the board: busy, and no place kept in line
+            s2, f2, _ = self.ws_open("/ws/term?target=ce4100-a", tok)
+            self.ws_until(f2, b"busy")
+            self.assertEqual(db.q("SELECT * FROM waiters WHERE box='ce4100-a'"), [])
+            s2.close()
+            self.ws_send(s, 2, b"hi\n")
+            self.ws_until(f, b"hi")
+            f.close()                                        # the makefile keeps the socket open otherwise
+            s.close()
+            for _ in range(50):
+                if not leases.get("ce4100-a"):
+                    break
+                import time
+                time.sleep(0.1)
+            self.assertIsNone(leases.get("ce4100-a"))                  # released on close
+            # needs_attention: refused until confirmed
+            leases.set_health("ce4100-a", "needs_attention", "test")
+            s, f, _ = self.ws_open("/ws/term?target=ce4100-a", tok)
+            self.ws_until(f, b"confirm")
+            s.close()
+            s, f, _ = self.ws_open("/ws/term?target=ce4100-a&confirm=1", tok)
+            self.ws_until(f, b"ready")
+            self.assertIsNone(leases.get("ce4100-a"))                  # the hold is the exclusion: no new lease
+            s.close()
+            self.assertTrue(db.one("SELECT 1 FROM events WHERE msg LIKE 'web terminal on needs_attention board confirmed%'"))
+            # a running job on it: never
+            with db.tx() as c:
+                c.execute("INSERT INTO jobs(type, core, box, status, created) VALUES ('gate','sgx535','ce4100-a','running',0)")
+                jid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+                c.execute("INSERT INTO leases(box, job_id, holder, state, since, kind) VALUES ('ce4100-a',?,'j','granted',0,'job')", (jid,))
+            s, f, _ = self.ws_open("/ws/term?target=ce4100-a&confirm=1", tok)
+            self.ws_until(f, b"cancel it first")
+            s.close()
+        finally:
+            terminal.board_argv = orig
+            leases.set_health("ce4100-a", "ok", "test done")
+            db.conn().execute("DELETE FROM leases WHERE box='ce4100-a'")
+
+
 if __name__ == "__main__":
     unittest.main()

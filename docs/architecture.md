@@ -13,7 +13,8 @@
 | `lab/report.py` | public text: status descriptions and the PR comment, scrubbed |
 | `lab/poller.py` | reads PR labels from the GitHub REST API |
 | `lab/mcp.py` | MCP server on stdio, started over ssh |
-| `lab/httpd.py` | RAM-boot payloads for running jobs, and a token-protected dashboard; LAN only |
+| `lab/httpd.py` | RAM-boot payloads for running jobs, and the web GUI ([gui.md](gui.md)); LAN only |
+| `lab/webapi.py`, `lab/terminal.py`, `lab/sshkeys.py`, `lab/ws.py`, `lab/web/` | the GUI's data, terminal, key management, WebSocket and static files |
 | `lab/box/` | the shell scripts that run on boards (busybox-safe) |
 
 ## A job's life
@@ -49,6 +50,6 @@ These hold whatever a plugin does:
   and the lab host must not be a self-hosted runner for a public repo.
 - Fork PRs need a maintainer's approval label per head commit ([github.md](github.md)).
 - The MCP server is reachable only over ssh with a key; the HTTP server answers only the `http_allow`
-  subnets, serves boot payloads only to running jobs (random token per boot), and the dashboard only with
-  the `http-token` secret.
+  subnets, serves boot payloads only to running jobs (random token per boot), and the GUI only behind its
+  login (default admin/admin, [gui.md](gui.md)), with Origin checks on POSTs and the terminal.
 - Custom scripts come from MCP or the CLI, never from a PR.

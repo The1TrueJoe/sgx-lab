@@ -12,6 +12,7 @@ The inventory is site data and stays out of this repo. The lab reads one YAML fi
 | `core` | yes | `sgx530`, `sgx535`, `sgx545`, ... |
 | `soc` | yes | `CE5300`, `OMAP3630`, ... |
 | `public_name` | yes | how public text names the board: "a CE5300 board" |
+| `photo` | no | file name in the site's `photos_dir` shown on the GUI card ([gui.md](gui.md)) |
 | `discovery` | yes | plugin and options ([plugins.md](plugins.md)) |
 | `transport` | no | default `{plugin: ssh}` |
 | `power` | no | default `{plugin: none}` |
