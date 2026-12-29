@@ -223,9 +223,9 @@ class MetricSuite(Suite):
 
 @register("suite", "sgx-bench")
 class SgxBench(MetricSuite):
-    """The kit's own test programs (tests/sgx_perfmicro, sgx_es2gears, sgx_bigscene)."""
+    """The kit's own test programs (tests/sgx_perfmicro, sgx_es2gears, sgx_drawcpu, sgx_bigscene)."""
     part = "sgx-bench"
-    lower_better = ("bigscene-ms",)
+    lower_better = ("bigscene-ms", "drawcpu-us")
 
 
 @register("suite", "glmark2")

@@ -27,6 +27,8 @@ one() { # one ROUND KIT
 			awk -v p="R$r $k" -F'[: ]+' '/^(fill|fill-blend|tex|verts|rows):/ {print p, "micro-" $1, $2}' >> "$o"
 		[ -x "$T/sgx_es2gears" ] && (unset EGL_PLATFORM; to 120 "$T/sgx_es2gears" -p 720 480 -n 1500) |
 			awk -v p="R$r $k" '/FPS/ {for (i = 1; i <= NF; i++) if ($i == "FPS") print p, "es2gears", $(i - 1)}' >> "$o"
+		[ -x "$T/sgx_drawcpu" ] && to 60 "$T/sgx_drawcpu" -k 0 -s "${SECS:-5}" -p |
+			awk -v p="R$r $k" '/^sgx_drawcpu/ {for (i = 1; i <= NF; i++) if ($i == "CPU") print p, "drawcpu-us", $(i + 1)}' >> "$o"
 		[ -x "$T/sgx_bigscene" ] && to 180 "$T/sgx_bigscene" 120000 8 | awk '/^frame / {n++; if (n > 1) print $3}' |
 			med | sed "s/^/R$r $k bigscene-ms /" >> "$o"
 	fi
