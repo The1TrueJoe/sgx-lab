@@ -17,6 +17,7 @@ LABELS = {
     "micro-rows": ("Row-order triangles", "fps", "higher"),
     "bigscene-ms": ("Large scene, frame time", "ms", "lower"),
     "es2gears": ("es2gears", "fps", "higher"),
+    "drawcpu-us": ("CPU time a draw, state changed every draw", "µs", "lower"),
     "glmark2": ("glmark2 score", "points", "higher"),
 }
 

@@ -25,7 +25,7 @@ sources:
     repo: The1TrueJoe/powervr_sgx
     workflow: mesa-debian.yml
     artifact: mesa-sgx-x86_64-kit
-    members: [lib, HEAD, tests/sgx_perfmicro, tests/sgx_es2gears, tests/sgx_bigscene]
+    members: [lib, HEAD, tests/sgx_perfmicro, tests/sgx_es2gears, tests/sgx_drawcpu, tests/sgx_bigscene]
   kernel:
     plugin: github-actions
     repo: The1TrueJoe/powervr_sgx

@@ -97,7 +97,7 @@ def bench_md(b, res):
                      f"±{v.get('threshold_pct', 0)}% (n={v.get('n_base', 0)}/{v.get('n_cand', 0)}) | {v['verdict']} |")
     src = "this board's own run-to-run spread over the dev history" if res.get("bands") == "history" else "this run's own spread"
     lines += ["", f"**Perf verdict: {res.get('perf', 'n/a')}.** Medians; a change counts only beyond its band "
-              f"(3× {src}, at least {'1' if res.get('bands') == 'history' else '2'}%). Higher is better except `-ms`."]
+              f"(3× {src}, at least {'1' if res.get('bands') == 'history' else '2'}%). Higher is better except `-ms` and `-us`."]
     q = res.get("quiet") or {}
     if q.get("mode", "off") != "off":
         parts = ([f"{len(q.get('stopped', []))} board services stopped"] if q.get("stopped") is not None and q["mode"] != "chrt" else []) + \
