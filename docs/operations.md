@@ -28,6 +28,8 @@ Copies the tracked files, swaps `app.new` into place, restarts the service. push
 as `error` and its board is held; when it was running its suite (not booting a kernel) the service also stops the job's script on the board, removes its work dir and releases the board if dmesg has no oops, else it stays held. Deploy between jobs (`lab_health` lists active ones). `NO_RESTART=1` copies the files without the restart, for a change only the CLI or the MCP uses (each call
 runs the new code); the service keeps what it loaded.
 
+unattended-upgrades/needrestart may restart sgx-lab on any morning with upgrades; the lab recovers orphaned jobs on startup (see above).
+
 ## Enroll a board
 
 The lab needs its public key in the board's `authorized_keys` (a few hundred bytes, once). Take a lease on
