@@ -742,6 +742,29 @@ class T(unittest.TestCase):
         self.assertEqual(base.run_job(J()), ("error", "OOM on the board"))
         self.assertEqual(leases.health("ce5300-a")[0], before)
 
+    def test_restart_orphan_is_reclaimed_only_when_dmesg_is_clean(self):
+        from unittest import mock
+        from lab import service
+
+        class Box:
+            def __init__(self, n):
+                self.n, self.cmds = n, []
+
+            def out(self, cmd, timeout=0):
+                self.cmds.append(cmd)
+                return f"x\n@@ {self.n}\n"
+        for n, health in ((0, "ok"), (2, "needs_attention")):
+            leases.set_health("ce5300-a", "needs_attention", "restart")
+            box = Box(n)
+            with mock.patch.object(service.inventory, "box", return_value={"name": "ce5300-a"}), \
+                    mock.patch.object(service.inventory, "plugin", return_value=box):
+                service.reclaim({"id": 77, "box": "ce5300-a"})
+            self.assertEqual(leases.health("ce5300-a")[0], health)
+            self.assertIn("rm -rf /tmp/sgxlab/77", box.cmds[0])
+        with mock.patch.object(service.inventory, "box", side_effect=KeyError("x")):
+            service.reclaim({"id": 78, "box": "ce5300-a"})        # unreachable: stays held
+        self.assertEqual(leases.health("ce5300-a")[0], "needs_attention")
+
     def test_kits_serial_on_small_ram(self):
         import os
         import tempfile
