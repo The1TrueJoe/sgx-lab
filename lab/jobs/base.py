@@ -16,6 +16,7 @@ import traceback
 from .. import db, inventory, leases
 from ..clock import Deadline
 from ..config import APP, CFG
+from ..kitserver import KitServer
 from ..plugins.sources import safe_extract_tar
 from ..plugins.transport import BoxGone, NotEnrolled
 
@@ -303,9 +304,36 @@ class Job:
             return False
         return kb < int(CFG.get("small_ram_kb", 1048576))
 
+    def stream_kits(self, builds):
+        """Small-RAM board: it pulls each kit from the lab when it needs one, so no tarball sits in its tmpfs.
+        False (tarballs go to the board) if the board cannot reach the lab or params stream_kits is false."""
+        if self.params.get("stream_kits") is False:
+            return False
+        try:
+            srv = KitServer(self.box.addr(), self.dir, {f"kit-{k}.tgz": b["tgz"] for k, b in builds.items()})
+        except OSError as e:
+            self.log(f"kit stream: no server ({e}); kits go to the board as tarballs", "warn")
+            return False
+        for k in builds:
+            r = self.box.run(f"wget -q -O /dev/null --spider {shlex.quote(srv.url + '/kit-' + k + '.tgz')}", timeout=60, retries=1)
+            if r.returncode != 0:
+                srv.stop()
+                self.log("kit stream: the board cannot reach the lab; kits go to it as tarballs", "warn")
+                return False
+        self.kit_srv = srv
+        self.log(f"kits stream to the board from the lab as it needs them ({', '.join(builds)}): none stored in its tmpfs")
+        return True
+
+    def stop_kits(self):
+        srv, self.kit_srv = getattr(self, "kit_srv", None), None
+        if srv:
+            srv.stop()
+
     def write_env(self, env):
         if getattr(self, "kit_serial", False):
             env = dict(env, KIT_SERIAL=1)
+            if getattr(self, "kit_srv", None):
+                env["KIT_URL"] = self.kit_srv.url
         text = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in env.items())
         self.box.run(f"cat > {self.bdir}/env", input=text, timeout=30, check=True)
 
@@ -424,6 +452,7 @@ class Job:
             raise FlashBudget(f"{total} B written during the job passes the {self.budget} B budget")
 
     def cleanup_board(self):
+        self.stop_kits()
         self.restore_board()
         try:
             self.box.run(f"rm -rf {self.bdir}; rmdir /tmp/sgxlab 2>/dev/null; grep -q ' /tmp/sgxlab ' /proc/mounts "
@@ -464,19 +493,25 @@ def wedge(job, why, cycle_ok=True):
 
 
 def run_job(job):
-    """Runs execute() with the board lease granted. Returns (status, error)."""
+    """Runs execute() with the board lease granted. Returns (status, error). A job that ends without holding the
+    board also removes its work dir there: the tmpfs of a small-RAM board has no room for a failed job's kits."""
+    def drop():
+        if getattr(job, "touched", False):
+            job.cleanup_board()
+        else:
+            job.restore_board()
     try:
         job.execute()
         return "done", None
     except Cancelled:
-        job.restore_board()
+        drop()
         return "cancelled", "cancelled"
     except Wedged as e:
         wedge(job, str(e))
         return "error", f"board needs attention: {e}"
     except OutOfMemory as e:
         job.log(f"STOP: {e}", "error")      # the job failed; the board is fine: no needs_attention
-        job.restore_board()
+        drop()
         return "error", str(e)
     except FlashBudget as e:
         wedge(job, f"flash budget: {e}", cycle_ok=False)
@@ -488,5 +523,7 @@ def run_job(job):
         return "error", str(e)
     except Exception as e:
         job.log(traceback.format_exc(), "error")
-        job.restore_board()
+        drop()
         return "failed", f"{type(e).__name__}: {e}"
+    finally:
+        getattr(job, "stop_kits", lambda: None)()

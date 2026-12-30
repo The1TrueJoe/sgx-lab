@@ -772,6 +772,50 @@ class T(unittest.TestCase):
             builds.push(j, kits)
             self.assertEqual(j.box.calls, [("push_tar", "/tmp/sgxlab/9")] * 2)
 
+    def test_kit_stream_serves_only_the_job_kits(self):
+        import tempfile
+        import urllib.error
+        import urllib.request
+        from lab import kitserver
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "a.tgz"), "wb") as f:
+                f.write(b"xyz")
+            srv = kitserver.KitServer("127.0.0.1", d, {"kit-base.tgz": os.path.join(d, "a.tgz")})
+            try:
+                with urllib.request.urlopen(srv.url + "/kit-base.tgz") as r:
+                    self.assertEqual(r.read(), b"xyz")
+                for bad in (srv.url + "/other.tgz", srv.url.rsplit("/", 1)[0] + "/kit-base.tgz", srv.url + "/"):
+                    with self.assertRaises(urllib.error.HTTPError) as c:
+                        urllib.request.urlopen(bad)
+                    c.exception.close()
+            finally:
+                srv.stop()
+            self.assertFalse(os.path.exists(os.path.join(d, "serve")))
+
+    def test_streamed_kits_leave_nothing_on_the_board(self):
+        import tempfile
+        from lab.jobs import builds
+
+        class Box:
+            def __init__(self):
+                self.calls = []
+
+            def push(self, local, remote):
+                self.calls.append(("push", remote))
+
+        class Job:
+            bdir, kit_serial = "/tmp/sgxlab/9", True
+
+            def __init__(self):
+                self.box = Box()
+
+            def stream_kits(self, b):
+                return True
+        with tempfile.NamedTemporaryFile(suffix=".tgz") as f:
+            j = Job()
+            builds.push(j, {"base": {"tgz": f.name}, "cand": {"tgz": f.name}})
+            self.assertEqual(j.box.calls, [])
+
     def test_small_ram_detection_and_env(self):
         from lab.config import CFG
         from lab.jobs.base import Job
@@ -798,9 +842,14 @@ class T(unittest.TestCase):
         j.kit_serial = True
         j.write_env({"KITS": "base cand"})
         self.assertIn("KIT_SERIAL=1", j.box.sent[0])
+        self.assertNotIn("KIT_URL", j.box.sent[0])
+        j.kit_srv = type("S", (), {"url": "http://lab:1/t"})()
+        j.write_env({"KITS": "base cand"})
+        self.assertIn("KIT_URL=http://lab:1/t", j.box.sent[-1])
+        j.kit_srv = None
         j.kit_serial = False
         j.write_env({"KITS": "base cand"})
-        self.assertNotIn("KIT_SERIAL", j.box.sent[1])
+        self.assertNotIn("KIT_SERIAL", j.box.sent[-1])
 
     def test_deqp_rig_needs_data_file(self):
         from lab.plugins.suites import Deqp, DeqpDirect

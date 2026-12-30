@@ -36,8 +36,11 @@ def resolve_kernel(job, side):
 
 
 def push(job, builds):
-    """Kits into the board's tmpfs. On a small-RAM board (job.kit_serial) they stay tarballs there and the
-    scripts unpack one at a time (kit_use in lab/box/common.sh), so two kits are never extracted together."""
+    """Kits into the board's tmpfs. On a small-RAM board (job.kit_serial) the scripts unpack one at a time
+    (kit_use in lab/box/common.sh), so two kits are never extracted together; the tarballs are streamed from
+    the lab when the board can reach it (job.stream_kits), else they stay in tmpfs."""
+    if getattr(job, "kit_serial", False) and getattr(job, "stream_kits", lambda b: False)(builds):
+        return
     for side, k in builds.items():
         if getattr(job, "kit_serial", False):
             job.box.push(k["tgz"], f"{job.bdir}/kit-{side}.tgz")
