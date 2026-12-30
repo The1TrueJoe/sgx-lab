@@ -27,6 +27,12 @@ On a board, a job works in `/tmp/sgxlab/<job>`: `prep.sh` refuses to continue un
 ramfs. The board script runs detached under `flock /tmp/gpu.lock`; the lab polls every 20 s, streams the log,
 watches dmesg for oopses and `/proc/diskstats` for flash writes, and pulls `out/` back as a tarball at the end.
 
+A held lock does not fail silently: `start.sh` ends the job with `done 75` and the log names the holder
+(`GPU lock held by pid N (cmd)`). `prep.sh` frees a lock a process of an earlier job still holds, since the job has
+the board's lease. Cancel, a timeout, an oops and a restart's reclaim run `reap.sh`: it stops the job's process
+group, every process rooted in its chroot or working in its dir, and any holder of the lock, then checks the lock
+is free (a reclaim that finds it still held keeps the board).
+
 ## Policies the core enforces
 
 These hold whatever a plugin does:

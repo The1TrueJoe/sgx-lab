@@ -8,7 +8,7 @@ from . import db, httpd, inventory, leases, poller, terminal
 from .poller import STALE
 from .plugins import sources
 from .plugins.reporters import reporter
-from .jobs.base import OOPS_RE, run_job
+from .jobs.base import OOPS_RE, reap_cmd, run_job
 from .jobs.bench import Bench
 from .jobs.capture import Capture
 from .jobs.custom import Custom
@@ -213,10 +213,13 @@ def reclaim(row):
     try:
         box = inventory.plugin(inventory.box(name), "transport")
         d = f"/tmp/sgxlab/{jid}"
-        out = box.out(f"p=$(cat {d}/pid 2>/dev/null) && {{ kill -TERM -$p; sleep 4; kill -KILL -$p; }} 2>/dev/null; "
-                      f"for s in quiet rig; do [ -f {d}/$s.sh ] && sh {d}/$s.sh off {d}; done; "
+        out = box.out(f"{reap_cmd(d)}for s in quiet rig; do [ -f {d}/$s.sh ] && sh {d}/$s.sh off {d}; done; "
                       f"rm -rf {d}; rmdir /tmp/sgxlab 2>/dev/null; echo @@ $(dmesg | grep -cE '{OOPS_RE}')", timeout=180)
         n = int(out.rsplit("@@", 1)[1])
+        if "GPU lock still held" in out:
+            db.event(f"job {jid}: the GPU lock is still held ({out.split('GPU lock still held by', 1)[1].splitlines()[0].strip()}); "
+                     "board held", job_id=jid, box=name, level="warn")
+            return
     except Exception as e:
         db.event(f"job {jid}: board not reclaimed after the restart ({e}); held", job_id=jid, box=name, level="warn")
         return

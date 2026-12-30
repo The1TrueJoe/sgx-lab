@@ -901,6 +901,43 @@ echo "DONE!"
             self.assertFalse(os.path.exists(d + "/out/lp-scope.txt"))
             self.assertEqual(len(read_csv(d + "/out/lp-base/results.csv")), 5)
 
+    def test_held_gpu_lock_is_reported_and_reaped(self):
+        import shutil
+        import subprocess
+        import time
+        if not shutil.which("flock") or os.path.exists("/tmp/gpu.lock") and subprocess.run(
+                ["flock", "-n", "/tmp/gpu.lock", "true"]).returncode:
+            self.skipTest("no flock, or the host's /tmp/gpu.lock is in use")
+        box = os.path.join(os.path.dirname(__file__), "..", "lab", "box")
+        with tempfile.TemporaryDirectory() as d:
+            with open(d + "/job.sh", "w") as f:
+                f.write("echo ran $1\n")
+            holder = subprocess.Popen(["flock", "/tmp/gpu.lock", "sleep", "60"])
+            try:
+                time.sleep(0.5)
+                os.makedirs(d + "/a")
+                subprocess.run(["sh", os.path.join(box, "start.sh"), d + "/a", d + "/job.sh"], capture_output=True)
+                time.sleep(1)
+                with open(d + "/a/status") as f:
+                    self.assertEqual(f.read().strip(), "done 75")
+                with open(d + "/a/log") as f:
+                    self.assertIn(f"GPU lock held by pid {holder.pid} (flock /tmp/gpu.lock sleep 60", f.read())
+                r = subprocess.run(["sh", os.path.join(box, "reap.sh"), d + "/a"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(f"reap: stopping pid {holder.pid}", r.stdout)
+                self.assertIn("reap: GPU lock free", r.stdout)
+                self.assertIsNotNone(holder.wait(timeout=10))
+                os.makedirs(d + "/b")
+                subprocess.run(["sh", os.path.join(box, "start.sh"), d + "/b", d + "/job.sh"], capture_output=True)
+                time.sleep(1.5)
+                with open(d + "/b/status") as f:
+                    self.assertEqual(f.read().strip(), "done 0")
+                with open(d + "/b/log") as f:
+                    self.assertEqual(f.read().strip(), "ran " + d + "/b")
+            finally:
+                holder.kill()
+                holder.wait()
+
     def test_kits_serial_on_small_ram(self):
         import os
         import tempfile
