@@ -2,7 +2,7 @@
 # deqp-direct.sh JOBDIR: dEQP run in one process per restart (no deqp-runner; for the small single-core boards),
 # base then candidate in one boot, then the cases that differ rerun twice on each. A process that dies is
 # restarted on the cases it had not run (marked CRASHED in the raw log). A watcher stops the job when the GPU
-# firmware stops and counts GPU resets. Env: KITS KITDIR ROOT MOD LISTS FILTER SETUP STATUS RERUN_MAX MAX_RESTARTS BASE_CACHE.
+# firmware stops and counts GPU resets. Env: KITS KITDIR ROOT MOD LISTS FILTER SETUP STATUS RERUN_MAX MAX_RESTARTS BASE_CACHE BASE_SCOPE (fails: base only where the candidate did not pass).
 D=$1; . "$D/env"; . "$D/common.sh"
 B0=$(bad) O=$D/out T=$D/tmp
 mkdir -p "$T"
@@ -74,11 +74,24 @@ for lst in $LISTS; do
 	[ -r "$ROOT/$lst.txt" ] || { echo "STOP: no case list $ROOT/$lst.txt"; fin 3; }
 	grep -hE "${FILTER:-.}" "$ROOT/$lst.txt" > "$O/$lst-cases.txt"
 	echo "== $lst: $(wc -l < "$O/$lst-cases.txt") cases"
-	for k in $KITS; do [ "$k" = base ] && cached "$lst" && continue; dq "$k" "$O/$lst-cases.txt" "$lst-$k"; check; done
+	full=1 hit=0
+	[ "$KITS" = "base cand" ] && cached "$lst" && hit=1
+	if [ "$KITS" = "base cand" ] && [ "$BASE_SCOPE" = fails ] && [ $hit = 0 ]; then
+		# candidate in full, the base only where the candidate did not pass: nothing else can regress
+		dq cand "$O/$lst-cases.txt" "$lst-cand"; check
+		awk -F, '$2 == "Pass" { print $1 }' "$O/$lst-cand/results.csv" | sort > "$T/pass.txt"
+		grep -vxFf "$T/pass.txt" "$O/$lst-cases.txt" > "$O/$lst-notpass.txt"
+		echo "== $lst: base on the $(wc -l < "$O/$lst-notpass.txt") cases the candidate did not pass"
+		echo fails > "$O/$lst-scope.txt"; full=0
+		if [ -s "$O/$lst-notpass.txt" ]; then dq base "$O/$lst-notpass.txt" "$lst-base"; check
+		else mkdir -p "$O/$lst-base"; : > "$O/$lst-base/results.csv"; fi
+	else
+		for k in $KITS; do [ "$k" = base ] && [ $hit = 1 ] && continue; dq "$k" "$O/$lst-cases.txt" "$lst-$k"; check; done
+	fi
 	set -- $KITS
 	[ $# -lt 2 ] && continue
-	awk -F, 'NR == FNR { b[$1] = $2; next } { c[$1] = $2 }
-		END { for (t in b) if (b[t] != c[t]) print t; for (t in c) if (!(t in b)) print t }' \
+	awk -F, -v full=$full 'NR == FNR { b[$1] = $2; next } { c[$1] = $2 }
+		END { for (t in b) if (b[t] != c[t]) print t; if (full) for (t in c) if (!(t in b)) print t }' \
 		"$O/$lst-$1/results.csv" "$O/$lst-$2/results.csv" | sort > "$O/$lst-diff.txt"
 	n=$(wc -l < "$O/$lst-diff.txt"); echo "== $lst: $n cases differ"
 	if [ "$n" -gt 0 ] && [ "$n" -le "${RERUN_MAX:-500}" ]; then

@@ -11,6 +11,13 @@ fi
 for o in /tmp/sgxlab/*; do
 	[ -d "$o" ] && [ "$o" != "$D" ] && ! { [ -r "$o/pid" ] && kill -0 "$(cat "$o/pid")" 2> /dev/null; } && rm -rf "$o"
 done
+# A process of an earlier job (a game that outlived its script) can still hold the GPU lock: this job
+# holds the board's lease, so nothing else may.
+for p in /proc/[0-9]*; do
+	ls -l "$p/fd" 2> /dev/null | grep -q -- '-> /tmp/gpu.lock$' || continue
+	echo "freed GPU lock held by pid ${p#/proc/} ($(tr '\0' ' ' < "$p/cmdline" 2> /dev/null | cut -c1-70))" >&2
+	kill -TERM "${p#/proc/}" 2> /dev/null; sleep 2; kill -KILL "${p#/proc/}" 2> /dev/null
+done
 rm -rf "$D"; mkdir -p "$D/out"
 fst=$(awk -v d="$D" 'index(d"/", $2"/") == 1 && length($2) >= l { l = length($2); t = $3 } END { print t }' /proc/mounts)
 echo "fs=$fst"

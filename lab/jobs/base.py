@@ -57,6 +57,12 @@ def jobdir(job_id):
     return d
 
 
+def reap_cmd(bdir):
+    """reap.sh run from the lab's copy, so it works on a dir whose scripts are gone (a restart's orphan)."""
+    with open(os.path.join(BOXSCRIPTS, "reap.sh")) as f:
+        return f"sh -s {bdir} << 'REAP_EOF'\n{f.read()}REAP_EOF\n"
+
+
 def parse_diskstats(text):
     """{device: (sectors_read, sectors_written, writes_completed)} from /proc/diskstats."""
     out = {}
@@ -416,9 +422,12 @@ class Job:
                 return rc
 
     def kill_board(self):
+        """Stop the job's script and everything it started (its group, its chroot's processes, a GPU lock holder)."""
         try:
-            self.box.run(f"p=$(cat {self.bdir}/pid 2>/dev/null) && kill -TERM -$p 2>/dev/null; sleep 2; "
-                         f"kill -KILL -$p 2>/dev/null; true", timeout=30, retries=1)
+            out = self.box.run(reap_cmd(self.bdir), timeout=60, retries=1).stdout
+            for line in out.splitlines():
+                if line.startswith("reap:"):
+                    self.log(line, "warn" if "still held" in line else "info")
         except Exception:
             pass
 

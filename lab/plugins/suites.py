@@ -66,7 +66,8 @@ class CaseSuite(Suite):
         for lst in lists:
             res[lst] = {"runs": {k: read_csv(f"{out}/{self.dirname(lst, k)}/results.csv") for k in kits},
                         "reruns": {k: [read_csv(f"{out}/{self.dirname(lst, k + '-r' + str(i))}/results.csv")
-                                       for i in (1, 2)] for k in kits}}
+                                       for i in (1, 2)] for k in kits},
+                        "base_subset": read_lines(f"{out}/{lst}-scope.txt") == ["fails"]}
         return {"lists": res}
 
 
@@ -103,7 +104,7 @@ class DeqpDirect(CaseSuite):
     deqp-<mod> and <list>.txt case lists, one case a line); mod (gles2); lists (names, default [gles2-main]);
     source (source role of the kit; default the userspace kit); status (debugfs status file glob: the job stops
     if the GPU firmware stops and logs resets); setup (a shell snippet run once before the runs, e.g. loading the
-    kernel module). Job params: lists, filter (grep -E on case names), rerun_max, base_cache (false: run the base too)."""
+    kernel module). Job params: lists, filter (grep -E on case names), rerun_max, base_scope (fails, the default: the candidate runs in full and the base only on the cases it did not pass; all: both in full), base_cache (false: do not reuse cached base results)."""
     script = "deqp-direct.sh"
     base_cache = True   # lab/jobs/basecache.py
 
@@ -127,7 +128,8 @@ class DeqpDirect(CaseSuite):
         return {"KITS": " ".join(kits), "KITDIR": "kit-" if role == "userspace" else f"kit-{role}-",
                 "ROOT": c["root"].rstrip("/"), "MOD": c.get("mod", "gles2"),
                 "LISTS": " ".join(self.lists(job)), "FILTER": p.get("filter", "."),
-                "STATUS": c.get("status", ""), "SETUP": c.get("setup", ""), "RERUN_MAX": p.get("rerun_max", 500)}
+                "STATUS": c.get("status", ""), "SETUP": c.get("setup", ""), "RERUN_MAX": p.get("rerun_max", 500),
+                "BASE_SCOPE": p.get("base_scope", "fails")}
 
     def parse(self, out, kits, job=None):
         return super().parse(out, kits, self.lists(job) if job else self.conf.get("lists", ["gles2-main"]))

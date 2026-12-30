@@ -67,7 +67,7 @@ def gate_md(b, res):
         if m in res.get("not_run", []):
             lines.append(f"| {m} | {v['cases'] or 'did not run'} | no case passed on either kit | | | |")
             continue
-        lines.append(f"| {m} | {v['cases']} | {v['base_pass']} → {v['cand_pass']} | "
+        lines.append(f"| {m} | {v['cases']} | {'(base on failures only)' if v.get('base_subset') else v['base_pass']} → {v['cand_pass']} | "
                      f"{len(v['regressions'])} | {len(v['fixes'])} | {len(v['flaky'])} |")
     for m, v in lists.items():
         if v["regressions"]:
