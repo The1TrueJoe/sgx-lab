@@ -851,6 +851,56 @@ class T(unittest.TestCase):
                 self.assertEqual(os.path.exists(d + "/lp-base/results.csv"), want == 0)
                 shutil.rmtree(d + "/lp-base", ignore_errors=True)
 
+    def test_gate_runs_the_base_only_where_the_candidate_did_not_pass(self):
+        import subprocess
+        from lab.plugins.suites import read_csv, DeqpDirect
+        root = os.path.join(os.path.dirname(__file__), "..", "lab", "box")
+        with tempfile.TemporaryDirectory() as d:
+            for n in ("deqp-direct.sh", "common.sh"):
+                shutil.copy(os.path.join(root, n), d)
+            os.makedirs(d + "/rig")
+            with open(d + "/rig/deqp-gles2", "w") as f:       # fails: bad.* on the candidate, both.* and fix.* as named
+                f.write("""#!/bin/sh
+for a; do case $a in --deqp-caselist-file=*) l=${a#*=};; esac; done
+while read t; do echo "Test case '$t'.."
+	case "$LD_LIBRARY_PATH:$t" in *kit-cand*:bad.*|*:both.*|*kit-base*:fix.*) echo "  Fail (x)";; *) echo "  Pass (ok)";; esac
+done < $l
+echo "DONE!"
+""")
+            os.chmod(d + "/rig/deqp-gles2", 0o755)
+            with open(d + "/rig/lp.txt", "w") as f:
+                f.write("ok.1\nok.2\nbad.1\nboth.1\nfix.1\n")
+
+            def run(scope):
+                shutil.rmtree(d + "/out", ignore_errors=True)
+                shutil.rmtree(d + "/tmp", ignore_errors=True)       # the stop flag of the last run
+                os.makedirs(d + "/out")
+                with open(d + "/env", "w") as f:
+                    f.write(f"KITS='base cand'\nKITDIR=kit-\nROOT={d}/rig\nMOD=gles2\nLISTS=lp\nFILTER=.\nSTATUS=\nSETUP=\n"
+                            f"RERUN_MAX=500\nBASE_SCOPE={scope}\n")
+                r = subprocess.run(["sh", d + "/deqp-direct.sh", d], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                return r.stdout
+
+            def diff():
+                with open(d + "/out/lp-diff.txt") as f:
+                    return f.read().split()
+            out = run("fails")
+            self.assertIn("base on the 2 cases the candidate did not pass", out)
+            self.assertEqual(sorted(read_csv(d + "/out/lp-base/results.csv")), ["bad.1", "both.1"])
+            self.assertEqual(len(read_csv(d + "/out/lp-cand/results.csv")), 5)
+            self.assertEqual(diff(), ["bad.1"])                 # fix.1 was not run on the base: not a regression, not listed
+            self.assertTrue(os.path.exists(d + "/out/lp-base-r2/results.csv"))
+            parsed = DeqpDirect({"root": d + "/rig", "lists": ["lp"]}).parse(d + "/out", ["base", "cand"], None)
+            self.assertTrue(parsed["lists"]["lp"]["base_subset"])
+            res = compare.cases(parsed)["lp"]
+            self.assertEqual([r["test"] for r in res["regressions"]], ["bad.1"])
+            self.assertEqual((res["cases"], res["fixes"], res["changed"]), (5, [], []))
+            run("all")
+            self.assertEqual(diff(), ["bad.1", "fix.1"])
+            self.assertFalse(os.path.exists(d + "/out/lp-scope.txt"))
+            self.assertEqual(len(read_csv(d + "/out/lp-base/results.csv")), 5)
+
     def test_kits_serial_on_small_ram(self):
         import os
         import tempfile

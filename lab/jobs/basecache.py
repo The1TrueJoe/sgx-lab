@@ -86,6 +86,8 @@ def store(job, suite):
         src = m and os.path.join(job.dir, "out", f"{m.group(1)}-base", "results.csv")
         if not m or m.group(1) not in suite.lists(job) or not os.path.exists(src):
             continue
+        if os.path.exists(os.path.join(job.dir, "out", f"{m.group(1)}-scope.txt")):
+            continue                                   # the base ran on a subset
         os.makedirs(d, exist_ok=True)
         tmp = os.path.join(d, f".{m.group(1)}.{os.getpid()}")
         shutil.copyfile(src, tmp)

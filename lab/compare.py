@@ -5,16 +5,18 @@ PASSLIKE = {"Pass", "Flake", "ExpectedFail", "KnownFlake"}
 SKIPLIKE = {"Skip", "NotSupported", "none"}
 
 
-def classify_list(runs, reruns, kits=("base", "cand")):
+def classify_list(runs, reruns, kits=("base", "cand"), base_subset=False):
     """Cases that differ were rerun twice per kit: stable pass->fail is a regression, stable fail->pass a
     fix, mixed results flaky, anything else changed."""
     a, b = kits
     base, cand = runs.get(a, {}), runs.get(b, {})
     reb, rec = reruns.get(a, []), reruns.get(b, [])
-    res = {"cases": len(base), "base_pass": sum(1 for v in base.values() if v in PASSLIKE),
+    res = {"cases": len(cand) if base_subset else len(base), "base_pass": sum(1 for v in base.values() if v in PASSLIKE),
+           "base_subset": base_subset,
            "cand_pass": sum(1 for v in cand.values() if v in PASSLIKE),
            "regressions": [], "fixes": [], "flaky": [], "changed": []}
-    for t in sorted(set(base) | set(cand)):
+    # base_subset: the base ran only where the candidate did not pass, the rest cannot have regressed
+    for t in sorted(set(base) | ({t for t, v in cand.items() if v != "Pass"} if base_subset else set(cand))):
         sb, sc = base.get(t, "none"), cand.get(t, "none")
         if sb == sc:
             continue
@@ -35,7 +37,7 @@ def classify_list(runs, reruns, kits=("base", "cand")):
 
 
 def cases(parsed, kits=("base", "cand")):
-    return {name: classify_list(v["runs"], v["reruns"], kits) for name, v in parsed.get("lists", {}).items()}
+    return {name: classify_list(v["runs"], v["reruns"], kits, v.get("base_subset", False)) for name, v in parsed.get("lists", {}).items()}
 
 
 def metrics(data, lower_better=(), min_pct=2.0, k=3.0, kits=("base", "cand"), floors=None, floor_min_pct=1.0):
