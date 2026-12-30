@@ -422,12 +422,15 @@ class Job:
         except Exception:
             pass
 
-    def collect(self, tag=""):
-        self.phase("collect")
+    def pull_out(self, tag=""):
         tgz = os.path.join(self.dir, f"out{tag}.tgz")
         if self.box.pull_tar(f"{self.bdir}/out", tgz):
             with tarfile.open(tgz) as tf:
                 safe_extract_tar(tf, os.path.join(self.dir, "out"))
+
+    def collect(self, tag=""):
+        self.phase("collect")
+        self.pull_out(tag)
         s1 = self.snapshot(f"after{tag}")
         key = f"job{tag}"
         if self.s0 and s1["uptime"] > self.s0["uptime"]:

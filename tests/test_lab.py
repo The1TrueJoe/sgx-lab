@@ -765,6 +765,92 @@ class T(unittest.TestCase):
             service.reclaim({"id": 78, "box": "ce5300-a"})        # unreachable: stays held
         self.assertEqual(leases.health("ce5300-a")[0], "needs_attention")
 
+    def test_base_cache_keeps_clean_lists_and_skips_them_next_time(self):
+        import io
+        import tarfile
+        from unittest import mock
+        from lab.config import CFG
+        from lab.jobs import basecache
+
+        def kit(path, lib, head):
+            with tarfile.open(path, "w:gz") as tf:
+                for n, b in ((f"kit-base/lib/libx.so", lib), ("kit-base/HEAD", head)):
+                    i = tarfile.TarInfo(n)
+                    i.size = len(b)
+                    tf.addfile(i, io.BytesIO(b))
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(CFG, {"cache_dir": d + "/cache"}):
+            kit(d + "/a.tgz", b"lib1", b"aaa\n")
+            kit(d + "/b.tgz", b"lib1", b"bbb\n")          # same bytes, other commit
+            kit(d + "/c.tgz", b"lib2", b"aaa\n")
+            self.assertEqual(basecache.kit_digest(d + "/a.tgz"), basecache.kit_digest(d + "/b.tgz"))
+            self.assertNotEqual(basecache.kit_digest(d + "/a.tgz"), basecache.kit_digest(d + "/c.tgz"))
+
+            class Box:
+                def __init__(self):
+                    self.pushed, self.cmds = [], []
+
+                def out(self, cmd, timeout=0):
+                    return "6.1.0\n-rwxr-xr-x 1 0 0 1234 Dec 1 10:00 /r/deqp-gles2\n"
+
+                def run(self, cmd, **k):
+                    self.cmds.append(cmd)
+
+                def push(self, local, remote):
+                    self.pushed.append(remote)
+
+            class Suite:
+                base_cache = True
+
+                def lists(self, job):
+                    return ["lp", "t519"]
+
+            class Job:
+                def __init__(self, digest, **params):
+                    self.b, self.params, self.bdir, self.dir = {"name": "x"}, params, "/tmp/sgxlab/1", d + "/job"
+                    self.builds, self.box, self.logs = {"base": {"digest": digest}, "cand": {}}, Box(), []
+
+                def log(self, m, lvl="info"):
+                    self.logs.append(m)
+            env = {"ROOT": "/r", "MOD": "gles2", "FILTER": ".", "SETUP": "", "KITDIR": "kit-"}
+            j = Job("D1")
+            self.assertEqual(basecache.load(j, Suite(), env, ["base", "cand"]), [])      # nothing cached yet
+            os.makedirs(j.dir + "/out/lp-base")
+            os.makedirs(j.dir + "/out/t519-base")
+            for n in ("lp", "t519"):
+                with open(f"{j.dir}/out/{n}-base/results.csv", "w") as f:
+                    f.write("a.b,Pass\n")
+            with open(j.dir + "/board.log", "w") as f:
+                f.write("== lp-base: 1 results, 1 process(es), crashes 0, 0 timeouts, 0 faults, 0 restarts, 0 oopses\n"
+                        "== lp-cand: 1 results, 1 process(es), crashes 0, 0 timeouts, 0 faults, 0 restarts, 0 oopses\n"
+                        "== t519-base: 1 results, 1 process(es), crashes 2, 0 timeouts, 0 faults, 0 restarts, 0 oopses\n")
+            self.assertEqual(basecache.store(j, Suite()), ["lp"])                         # clean lists only
+            k = Job("D1")
+            self.assertEqual(basecache.load(k, Suite(), env, ["base", "cand"]), ["lp"])
+            self.assertEqual(k.box.pushed, ["/tmp/sgxlab/1/cache/lp-base.csv"])
+            self.assertEqual(env["BASE_CACHE"], "/tmp/sgxlab/1/cache")
+            for other in (Job("D2"), Job("D1", base_cache=False)):                       # another kit, or switched off
+                other.box.pushed = []
+                self.assertEqual(basecache.load(other, Suite(), dict(env), ["base", "cand"]), [])
+                self.assertEqual(other.box.pushed, [])
+            self.assertEqual(basecache.load(Job("D1"), Suite(), dict(env), ["cand"]), [])  # kernel gates: no base side
+
+    def test_board_script_reuses_a_base_run_only_for_the_same_case_list(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d, open(os.path.join(os.path.dirname(__file__), "..", "lab", "box",
+                                                                  "deqp-direct.sh")) as f:
+            src = f.read()
+            fn = src[src.index("cached() {"):src.index("check() {")]
+            for cases, want in (("a.b\nc.d\n", 0), ("a.b\nc.d\ne.f\n", 1)):
+                with open(d + "/lp-cases.txt", "w") as f:
+                    f.write(cases)
+                with open(d + "/lp-base.csv", "w") as f:
+                    f.write("c.d,Fail\na.b,Pass\n")
+                r = subprocess.run(["sh", "-c", f"O={d}; T={d}; BASE_CACHE={d}\n{fn}\ncached lp"],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, want, r.stderr)
+                self.assertEqual(os.path.exists(d + "/lp-base/results.csv"), want == 0)
+                shutil.rmtree(d + "/lp-base", ignore_errors=True)
+
     def test_kits_serial_on_small_ram(self):
         import os
         import tempfile
