@@ -643,6 +643,90 @@ class T(unittest.TestCase):
         finally:
             CFG["live_cores"], CFG["maintainers"] = [], []
 
+    def test_gate_skipped_when_the_output_diff_is_identical(self):
+        """A gate label on a PR whose files the diff covers, with a finished green diff run whose result has no
+        differing output for the core, posts a success status and queues nothing; every other case queues."""
+        import json as js
+        import time
+        import zipfile
+        from lab import diffskip, poller
+        from lab.config import CFG
+        from lab.plugins.reporters import NoReporter
+        CFG["live_cores"], CFG["maintainers"] = ["sgx545"], ["The1TrueJoe"]
+        CFG["diff_skip"] = {"sgx545": {"workflow": ".github/workflows/driver-diff.yml", "artifact": "diff-result",
+                                       "paths": ["mesa/src/sgx/**", "mesa/src/gallium/drivers/sgx/**", "**/*.md"],
+                                       "paths_not": ["mesa/src/gallium/drivers/sgx/ci/**"]}}
+        t = {"files": ["mesa/src/sgx/compiler/x.c", "docs/a.md"], "run": 1, "result": {"differ": ["sgx530-gles2"]},
+             "head": "e" * 40}
+        run = {"id": 5, "path": ".github/workflows/driver-diff.yml", "event": "pull_request", "head_sha": t["head"],
+               "run_number": 3, "status": "completed", "conclusion": "success", "html_url": "https://x/runs/5",
+               "created_at": "2026-12-30T10:00:00Z"}
+        pr = {"number": 321, "user": {"login": "The1TrueJoe"}, "labels": [{"name": "gate: sgx545"}],
+              "head": {"sha": t["head"], "repo": {"full_name": CFG["repo"]}}, "base": {"ref": "dev"}}
+        posted = []
+
+        class GH:
+            def get(self, path):
+                if path.startswith(f"/repos/{CFG['repo']}/pulls?"):
+                    return [pr]
+                if "/pulls/321/files" in path:
+                    return [{"filename": f} for f in t["files"]]
+                if "/actions/runs?" in path:
+                    return {"workflow_runs": [t["run"]] if t["run"] else []}
+                if path.endswith("/artifacts?per_page=100"):
+                    return {"artifacts": [{"name": "diff-result", "expired": False, "archive_download_url": "u"}]}
+                if path.rsplit("/", 1)[-1].isdigit():          # another test's PR
+                    return {"state": "closed"}
+                raise AssertionError(path)
+
+            def download(self, url, dest):
+                with zipfile.ZipFile(dest, "w") as z:
+                    z.writestr("result.json", js.dumps(t["result"]))
+
+            def status(self, repo, sha, state, context, desc, target_url=None):
+                posted.append((state, context, desc, target_url))
+
+            def permission(self, *a):
+                return "write"
+
+        def jobs():
+            return len(db.q("SELECT id FROM jobs WHERE pr=321 AND type='gate'"))
+
+        n = [0]
+
+        def again(runx=None, **kw):
+            """A new head with the given files/result, and the diff run changed by runx (a run of its own when None)."""
+            n[0] += 1
+            t.update(kw)
+            pr["head"]["sha"] = t["head"] = "%040x" % n[0]
+            t["run"] = None if t.get("run", 1) is None else dict(run, head_sha=t["head"], **(runx or {}))
+            poller.poll_once(GH(), NoReporter({}))
+        try:
+            again()
+            self.assertEqual(jobs(), 0)
+            self.assertEqual(posted, [("success", "lab/sgx545-gate", "skipped: SGX545 output identical", "https://x/runs/5")])
+            posted.clear()
+            again(result={"differ": ["sgx545-gles2"]})                       # the core's output moved: the gate runs
+            self.assertEqual((jobs(), posted), (1, []))
+            again(result={"differ": []}, files=["mesa/src/sgx/x.c", "drm/powervr_sgx/pvrsgx_core.c"])
+            self.assertEqual((jobs(), posted), (2, []))                       # a kernel file: not covered
+            again(files=["mesa/src/gallium/drivers/sgx/ci/sgx545-fails.txt"])
+            self.assertEqual((jobs(), posted), (3, []))                       # the expectation lists: not covered
+            again(files=["mesa/src/sgx/x.c"], result={"nope": 1})
+            self.assertEqual((jobs(), posted), (4, []))                       # an unreadable result
+            again(result={"differ": []}, runx={"conclusion": "failure"})
+            self.assertEqual((jobs(), posted), (5, []))                       # a failed diff job
+            again(result={"differ": []}, runx={"status": "in_progress", "conclusion": None,
+                                               "run_started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            self.assertEqual((jobs(), posted), (5, []))                       # still running: wait, queue nothing
+            again(run=None)
+            self.assertEqual((jobs(), posted), (6, []))                       # no diff run on the head
+            pr["head"]["repo"] = {"full_name": "someone/else"}
+            self.assertEqual(diffskip.decide(GH(), CFG["repo"], pr, "sgx545", ["mesa/src/sgx/x.c"])[0], "run")
+            self.assertEqual(diffskip.decide(GH(), CFG["repo"], pr, "sgx530", ["mesa/src/sgx/x.c"])[0], "run")
+        finally:
+            CFG["live_cores"], CFG["maintainers"], CFG["diff_skip"] = [], [], None
+
     def test_stale_pr_jobs(self):
         """Jobs for a merged, closed or waived PR are not queued, are cancelled while waiting, never started,
         and a running one finishes without posting; jobs with no PR are left alone."""
