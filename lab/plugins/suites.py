@@ -103,8 +103,9 @@ class DeqpDirect(CaseSuite):
     deqp-<mod> and <list>.txt case lists, one case a line); mod (gles2); lists (names, default [gles2-main]);
     source (source role of the kit; default the userspace kit); status (debugfs status file glob: the job stops
     if the GPU firmware stops and logs resets); setup (a shell snippet run once before the runs, e.g. loading the
-    kernel module). Job params: lists, filter (grep -E on case names), rerun_max."""
+    kernel module). Job params: lists, filter (grep -E on case names), rerun_max, base_cache (false: run the base too)."""
     script = "deqp-direct.sh"
+    base_cache = True   # lab/jobs/basecache.py
 
     def rig_check(self):
         r, m = self.conf["root"].rstrip("/"), self.conf.get("mod", "gles2")

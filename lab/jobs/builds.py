@@ -3,6 +3,7 @@ is leased, packed small for the board's tmpfs."""
 import json
 import os
 from .. import db, inventory
+from . import basecache
 from ..plugins import sources
 
 
@@ -21,9 +22,9 @@ def resolve_userspace(job, sides=("base", "cand"), roles=()):
             d, info = src.fetch(side, job.params)
             tgz = os.path.join(job.dir, f"kit-{key}.tgz")
             head = sources.pack(d, members, tgz, f"kit-{key}", src.conf.get("deb"), src.conf.get("deb_root", "opt/sgx"))
-            out[key] = dict(info, head=head or "?", tgz=tgz)
+            out[key] = dict(info, head=head or "?", tgz=tgz, digest=basecache.kit_digest(tgz) if side == "base" else None)
             job.log(f"{side}: {role} {info['source']} run {info['run']} {str(info['sha'])[:8]} ({head})")
-    job.params["builds"] = {k: {x: v.get(x) for x in ("run", "sha", "head", "source")} for k, v in out.items()}
+    job.params["builds"] = {k: {x: v.get(x) for x in ("run", "sha", "head", "source", "digest")} for k, v in out.items()}
     db.conn().execute("UPDATE jobs SET params=? WHERE id=?", (json.dumps(job.params), job.id))
     return out
 

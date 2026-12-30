@@ -4,8 +4,9 @@ kind=userspace (default): base and candidate userspace kits in board tmpfs, same
 kind=kernel: each side's kernel on its own one-shot RAM boot (board plugin), base userspace on both;
              experimental until proven on hardware."""
 import os
+import re
 import tarfile
-from . import builds
+from . import basecache, builds
 from .base import Job, JobFailed
 from .. import compare, inventory
 
@@ -34,7 +35,13 @@ class Gate(Job):
         rc = 0
         for name, s in self.suites():
             self.phase(f"run-{name}")
-            r = self.run_detached(s.script, s.env(self, kits), self.max_secs())
+            env = s.env(self, kits)
+            basecache.load(self, s, env, kits)
+            try:
+                r = self.run_detached(s.script, env, self.max_secs())
+            except JobFailed:
+                self.keep_base(s)
+                raise
             rc = rc or r
             if r == 70:
                 break
@@ -50,12 +57,23 @@ class Gate(Job):
             self.bp.release_gpu(self)
             rc = self.run_suites(["base", "cand"])
             self.collect()
+            if rc == 0:
+                for _, s in self.suites():
+                    basecache.store(self, s)
         elif kind == "kernel":
             rc = self.kernel_gate()
         else:
             raise JobFailed(f"unknown gate kind {kind}")
         self.analyse(rc)
         self.cleanup_board()
+
+    def keep_base(self, suite):
+        """A job that ran out of time or stopped still leaves its finished base lists for the next try."""
+        try:
+            self.pull_out()
+            basecache.store(self, suite)
+        except Exception as e:
+            self.log(f"base cache: not kept ({e})", "warn")
 
     def kernel_gate(self):
         if not self.params.get("experimental"):
@@ -106,6 +124,7 @@ class Gate(Job):
         self.result = {"rc": rc, "lists": lists, "builds": self.params.get("builds", {}),
                        "faults": {k: dict(sorted(((t, n) for t, n in v.items() if n), key=lambda x: -x[1]))
                                   for k, v in faults.items()} or None,
+                       "base_cached": sorted(re.findall(r"^== (\S+)-base: \d+ results \(cached\)", log, re.M)) or None,
                        "stop": "STOP: oops" in log, "wear": self.wear, "not_run": not_run,
                        "rs_end": next((l for l in reversed(log.splitlines()) if l.startswith("== end")), "")}
         self.result["verdict"] = "error" if not lists or not_run or rc != 0 else ("failure" if regress else "success")

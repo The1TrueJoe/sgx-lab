@@ -2,7 +2,7 @@
 # deqp-direct.sh JOBDIR: dEQP run in one process per restart (no deqp-runner; for the small single-core boards),
 # base then candidate in one boot, then the cases that differ rerun twice on each. A process that dies is
 # restarted on the cases it had not run (marked CRASHED in the raw log). A watcher stops the job when the GPU
-# firmware stops and counts GPU resets. Env: KITS KITDIR ROOT MOD LISTS FILTER SETUP STATUS RERUN_MAX MAX_RESTARTS.
+# firmware stops and counts GPU resets. Env: KITS KITDIR ROOT MOD LISTS FILTER SETUP STATUS RERUN_MAX MAX_RESTARTS BASE_CACHE.
 D=$1; . "$D/env"; . "$D/common.sh"
 B0=$(bad) O=$D/out T=$D/tmp
 mkdir -p "$T"
@@ -60,6 +60,12 @@ dq() {
 	     /^CRASHED / { print $2 ",Crash" }' "$raw" > "$O/$tag/results.csv"
 	echo "== $tag: $(wc -l < "$O/$tag/results.csv") results, $n process(es), crashes $(grep -c '^CRASHED' "$raw"), $(rs)"
 }
+# cached LIST: the base run of a list from BASE_CACHE/<list>-base.csv, if it covers exactly this case list
+cached() {
+	f=$BASE_CACHE/$1-base.csv; [ -n "$BASE_CACHE" ] && [ -r "$f" ] || return 1
+	cut -d, -f1 "$f" | sort > "$T/c.txt"; sort "$O/$1-cases.txt" > "$T/l.txt"; cmp -s "$T/c.txt" "$T/l.txt" || return 1
+	mkdir -p "$O/$1-base"; cp "$f" "$O/$1-base/results.csv"; echo "== $1-base: $(wc -l < "$f") results (cached)"
+}
 check() {
 	[ -e "$T/fw" ] && { echo "STOP: GPU firmware stopped"; fin 3; }
 	[ "$(bad)" -gt "$B0" ] && { echo "STOP: oops"; dmesg > "$O/dmesg-oops.txt"; fin 70; }
@@ -68,7 +74,7 @@ for lst in $LISTS; do
 	[ -r "$ROOT/$lst.txt" ] || { echo "STOP: no case list $ROOT/$lst.txt"; fin 3; }
 	grep -hE "${FILTER:-.}" "$ROOT/$lst.txt" > "$O/$lst-cases.txt"
 	echo "== $lst: $(wc -l < "$O/$lst-cases.txt") cases"
-	for k in $KITS; do dq "$k" "$O/$lst-cases.txt" "$lst-$k"; check; done
+	for k in $KITS; do [ "$k" = base ] && cached "$lst" && continue; dq "$k" "$O/$lst-cases.txt" "$lst-$k"; check; done
 	set -- $KITS
 	[ $# -lt 2 ] && continue
 	awk -F, 'NR == FNR { b[$1] = $2; next } { c[$1] = $2 }
