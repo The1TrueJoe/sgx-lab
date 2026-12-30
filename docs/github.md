@@ -26,6 +26,28 @@ The lab acts only on cores in `live_cores`; a core is added once it has run end 
 One job per head commit, job type and core; a new push cancels jobs still queued for the old head. Jobs can
 also be queued through the MCP (`queue_job`; `params.post_status: true` posts the status for that commit).
 
+## Skipping a gate the output diff answers
+
+With `diff_skip` in lab.yaml (per core), a `gate: <core>` label on a PR whose every file is on the core's
+`paths` list (and not on `paths_not`) is checked against the repository's drm-shim output diff before a job is
+queued. If the diff workflow's run on that head finished green and its `result.json` (`{"differ": [...]}`, in
+the named artifact) lists nothing for the core, the lab posts `success` to `lab/<core>-gate` with the text
+"skipped: <CORE> output identical" and the diff run as the target URL, and queues no gate. While the diff run is
+still going the lab waits (up to `wait_min`, default 130). It never skips, and queues the gate, when: the diff
+run is missing, failed or cancelled; its result is missing, unreadable or lists the core; any file is not
+covered (kernel, microkernel, winsys, the diff harness and its workflow, expectation lists, anything unlisted);
+the PR is not a branch in the repository (a fork's diff runs the fork's harness); or the check itself errors.
+The perf run a gate brings with it (`bench_with_gate`) still queues.
+
+```yaml
+diff_skip:
+  sgx545:
+    workflow: .github/workflows/driver-diff.yml
+    artifact: diff-result
+    paths: ["mesa/src/sgx/**", "mesa/src/gallium/drivers/sgx/**", "**/*.md"]
+    paths_not: ["mesa/src/gallium/drivers/sgx/ci/**"]
+```
+
 ## Results
 
 - `pending` when queued (or "waiting for a maintainer's lab: approve"), then `success`, `failure` or `error`;

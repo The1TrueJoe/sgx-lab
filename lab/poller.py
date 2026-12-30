@@ -11,7 +11,7 @@ import json
 import re
 import time
 import traceback
-from . import fastlane, regress, history, media, db, report
+from . import diffskip, fastlane, regress, history, media, db, report
 from .config import CFG
 from .github import GH, GitHubError, token_expiry
 
@@ -138,6 +138,22 @@ def reconcile(gh, open_prs):
             db.event(f"PR #{row['pr']} is {why}: job cancelled", job_id=row["id"])
 
 
+def skip_verdict(gh, repo, pr, core):
+    """diffskip.decide with the PR's files (cached per head), and "run" for any API error: a gate that runs
+    anyway is the safe direction."""
+    n, sha = pr["number"], pr["head"]["sha"]
+    try:
+        key = f"{n}:{sha}:files"
+        fl = db.gh_get(key)
+        if fl is None:
+            fl = fastlane.files(gh, repo, n)
+            db.gh_set(key, fl)
+        return diffskip.decide(gh, repo, pr, core, fl)
+    except Exception as e:
+        db.event(f"PR #{n} {sha[:8]}: diff skip check failed, the gate runs: {e}", level="warn")
+        return "run", "check failed", None
+
+
 def poll_once(gh, rep=None):
     from .service import queue
     from .plugins.reporters import reporter
@@ -188,6 +204,15 @@ def poll_once(gh, rep=None):
             key = f"{n}:{sha}:{typ}:{core}"
             if db.gh_get(key):
                 continue
+            if typ == "gate" and diffskip.conf(core):
+                verdict, text, url = skip_verdict(gh, repo, pr, core)
+                if verdict == "wait":
+                    continue
+                if verdict == "skip":
+                    diffskip.post(gh, repo, pr, typ, core, text, url)
+                    db.gh_set(key, {"skipped": text, "diff": url})
+                    db.event(f"PR #{n} {sha[:8]}: {typ} {core} {text} ({url})")
+                    continue
             for old in db.q("SELECT id FROM jobs WHERE pr=? AND type=? AND core=? AND sha!=? AND status IN "
                             "('queued','waiting-box')", n, typ, core, sha):
                 db.conn().execute("UPDATE jobs SET status='cancelling' WHERE id=?", (old["id"],))
