@@ -8,7 +8,7 @@ from . import db, httpd, inventory, leases, poller, terminal
 from .poller import STALE
 from .plugins import sources
 from .plugins.reporters import reporter
-from .jobs.base import run_job
+from .jobs.base import OOPS_RE, run_job
 from .jobs.bench import Bench
 from .jobs.capture import Capture
 from .jobs.custom import Custom
@@ -193,12 +193,40 @@ def tick():
 
 
 def recover():
-    """After a restart: resolving -> queued; running jobs are lost: hold their board for a look."""
+    """After a restart: resolving -> queued; running jobs are lost: hold their board, and where the job was in its
+    suite (not booting a kernel) have a thread stop its script and release the board if dmesg is clean."""
     db.conn().execute("UPDATE jobs SET status='queued' WHERE status='resolving'")
     for row in db.q("SELECT * FROM jobs WHERE status IN ('running','cancelling')"):
         if row["box"]:
             leases.set_health(row["box"], "needs_attention", f"lab restarted during job {row['id']}: check the board, then clear")
         finish(row["id"], "error", error="lab service restarted during the job", keep_lease=True)
+        p = json.loads(row.get("params") or "{}")
+        if row["box"] and str(row.get("phase") or "").startswith("run-") and not p.get("experimental"):
+            threading.Thread(target=reclaim, args=(row,), name=f"reclaim-{row['id']}", daemon=True).start()
+
+
+def reclaim(row):
+    """A job the restart orphaned keeps running on the board with nobody collecting it, and its work dir holds the
+    tmpfs. Stop its script, undo bench_quiet and the rig binds, remove the dir; release the board only if dmesg shows
+    no oops or BUG at all. Anything else (unreachable, an oops) stays held for a person."""
+    jid, name = row["id"], row["box"]
+    try:
+        box = inventory.plugin(inventory.box(name), "transport")
+        d = f"/tmp/sgxlab/{jid}"
+        out = box.out(f"p=$(cat {d}/pid 2>/dev/null) && {{ kill -TERM -$p; sleep 4; kill -KILL -$p; }} 2>/dev/null; "
+                      f"for s in quiet rig; do [ -f {d}/$s.sh ] && sh {d}/$s.sh off {d}; done; "
+                      f"rm -rf {d}; rmdir /tmp/sgxlab 2>/dev/null; echo @@ $(dmesg | grep -cE '{OOPS_RE}')", timeout=180)
+        n = int(out.rsplit("@@", 1)[1])
+    except Exception as e:
+        db.event(f"job {jid}: board not reclaimed after the restart ({e}); held", job_id=jid, box=name, level="warn")
+        return
+    if n:
+        db.event(f"job {jid}: {n} oops/BUG line(s) in dmesg; board held", job_id=jid, box=name, level="warn")
+        return
+    leases.set_health(name, "ok", f"cleared: lab restart during job {jid}; its script stopped, work dir removed, no oops in dmesg")
+    lease = leases.get(name)
+    if lease and lease["job_id"] == jid:
+        leases.release(name, jid)
 
 
 def serve():
